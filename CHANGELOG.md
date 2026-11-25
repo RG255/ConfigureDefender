@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [0.6] - 2026-11-11
 
+### Amended 2026-11-24
+
+- Amended 2026-11-24: catch-audit set is safe under strict mode (the vendored catch-audit functions no longer throw on a global variable that was never set, so a module running under `Set-StrictMode -Version Latest` records and reads back entries; behaviour with strict mode off is unchanged).
+
+- Declining the UAC prompt when the GUI opens its elevated session (`Open-CDPipeSession`) is no longer written to the catch-audit log, because it is an expected user choice, not an error. The error and its message still reach the caller as before; any other failure to start the session is still audited.
+- Refreshed the shared helper scripts from the common source (the catch-audit spill handling and `Invoke-FileManagement`). No change to the public functions.
+- Re-vendored the shared catch-audit set: a spilled entry no longer warns, `Get-MyCatchAuditLog` and `Show-MyCatchAuditSummary` gained `-ImportSpill` (an opt-in, asked-once elevated import of waiting spill entries), and the elevation and admin-path helpers it needs are now loaded from `FunctionsWindows\vendored`. The new helpers are internal; the exported functions are unchanged.
+
 ### Changed
 
 - Now requires NamedPipe 0.18 (was 0.17). The public functions are unchanged; 0.18 adds checks on the pipe between the GUI and the

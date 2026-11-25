@@ -106,7 +106,12 @@ Function Open-CDPipeSession
 	}
 	catch
 	{
-		Write-MyCatchAudit -Source 'Open-CDPipeSession: starting elevated NamedPipe session' -ErrorRecord $_
+		# A declined UAC prompt is an expected user choice: the caller still gets the exception (and its message), but it
+		# is not audited. Any other failure is unexpected and is audited.
+		if ($_.Exception.Message -notmatch 'operation was canceled by the user')
+		{
+			Write-MyCatchAudit -Source 'Open-CDPipeSession: starting elevated NamedPipe session' -ErrorRecord $_
+		}
 		throw
 	}
 }

@@ -876,6 +876,27 @@ Describe 'Open-CDPipeSession replaces a stale session cleanly' {
 }
 
 # ============================================================
+Describe 'Open-CDPipeSession start failures' {
+	BeforeEach {
+		InModuleScope ConfigureDefender { $script:CDPipeInfo = $null; $script:CDSendRequestParams = $null }
+	}
+
+	It 'rethrows a declined UAC prompt with its message and does not write a catch-audit entry' {
+		Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
+		Mock -ModuleName ConfigureDefender Start-PipeSession { throw 'Failed to start server process: The operation was canceled by the user.' }
+		{ Open-CDPipeSession } | Should -Throw -ExpectedMessage '*operation was canceled by the user*'
+		Should -Invoke -ModuleName ConfigureDefender Write-MyCatchAudit -Times 0 -Exactly
+	}
+
+	It 'still writes a catch-audit entry and rethrows for any other start failure' {
+		Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
+		Mock -ModuleName ConfigureDefender Start-PipeSession { throw 'pipe server failed for another reason' }
+		{ Open-CDPipeSession } | Should -Throw -ExpectedMessage '*another reason*'
+		Should -Invoke -ModuleName ConfigureDefender Write-MyCatchAudit -Times 1 -Exactly
+	}
+}
+
+# ============================================================
 Describe 'GUI scripts - regression guards' {
 	BeforeAll {
 		$Script:GuiDir = Join-Path $Script:ModulePath 'Scripts'

@@ -129,6 +129,17 @@ $script:FunctionExportTable = @{
 	'Write-MyFunctionTrace'         = $false
 	'Get-MyFunctionTracePath'       = $false
 	'Format-MyFunctionTraceLine'    = $false
+	# Spill-import offer plumbing and the elevation / admin-path helpers it needs: internal only.
+	'Request-MyCatchAuditSpillImport' = $false
+	'Test-MyCatchAuditInteractive'    = $false
+	'Invoke-MyElevatedScript'         = $false
+	'Format-EscapedLiteral'           = $false
+	'Get-MyTrustedSid'                = $false
+	'Expand-MyFileRight'              = $false
+	'Get-MyAclPolicy'                 = $false
+	'Get-MyAclFinding'                = $false
+	'Get-MyPathAclFinding'            = $false
+	'Test-MyAdminOnlyPath'            = $false
 }
 
 #

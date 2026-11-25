@@ -639,7 +639,7 @@ Invoke-Pester -Path .\Tests\ConfigureDefender.Tests.ps1 -Output Detailed
 
 Tests do not require elevation and do not modify Defender configuration.
 All Defender cmdlets (`Get-MpPreference`, `Set-MpPreference`, `Add-MpPreference`,
-`Remove-MpPreference`) are mocked, as is the event-log writer. The suite (296 tests at 0.6) runs under Windows PowerShell 5.1 and PowerShell 7 (Pester 5).
+`Remove-MpPreference`) are mocked, as is the event-log writer. The suite (298 tests at 0.6) runs under Windows PowerShell 5.1 and PowerShell 7 (Pester 5).
 It does not touch the persisted catch-audit log (`CatchAudit.jsonl` under the common application data folder), its `Spill` folder or the
 Application event log: the last tests fail if that file's hash, the spill folder's listing or the number of `ConfigureDefender` events changed during the run. Outside the tests, an entry a non-elevated session cannot persist is also saved to a `Spill` folder beside that file and imported by an elevated `Get-MyCatchAuditLog` or a deploy.
 
@@ -949,6 +949,19 @@ Start-ConfigureDefenderGUI
 ```
 
 Resolves the GUI entry point from the module's installed location. The GUI provides a tabbed interface for all read and write operations without needing to use the functions directly.
+
+### Get-MyCatchAuditLog / Show-MyCatchAuditSummary (catch-audit review)
+
+Review the errors the module caught and recorded. A session that is not elevated cannot always write to the persisted log, so those entries wait in a `Spill` folder.
+
+```powershell
+Get-MyCatchAuditLog -Persisted                 # persisted entries plus the spill entries this account can read (marked 'pending import')
+Show-MyCatchAuditSummary -Persisted            # grouped view; says how many entries are not in the persisted log yet
+Get-MyCatchAuditLog -ImportSpill               # offer to import the waiting entries (asks once, default No)
+Show-MyCatchAuditSummary -ImportSpill
+```
+
+`-ImportSpill` never runs by itself: it asks `Import N pending entries now? This needs administrator approval. [y/N]` in an interactive console, and only a yes starts an elevated import. In a non-interactive run it prints one line and does nothing. The import is refused when the module is not installed in an admin-only location (for example run straight from a source folder). Nothing is asked or elevated on module import.
 
 ---
 

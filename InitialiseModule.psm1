@@ -173,7 +173,9 @@ try
 			$VarDefFilesW = @($PSD1Data.PrivateData.ModuleVars['Windows'].Values)
 			$ExcludeW     = [regex]'(?i)DefineVariables|Define-CustomXML|\.zip$'
 
-			$WindowsFunctions = Get-ChildItem -Path (Join-Path -Path $ModuleScriptRoot -ChildPath 'FunctionsWindows\*.ps1') -ErrorAction Stop |
+			# Vendored Windows helpers sit in FunctionsWindows\vendored; same export-table logic applies.
+				$WindowsFunctions = @(Get-ChildItem -Path (Join-Path -Path $ModuleScriptRoot -ChildPath 'FunctionsWindows\*.ps1') -ErrorAction Stop) +
+					@(Get-ChildItem -Path (Join-Path -Path $ModuleScriptRoot -ChildPath 'FunctionsWindows\vendored\*.ps1') -ErrorAction SilentlyContinue) |
 				Where-Object { $_.Name -inotmatch $ExcludeW -and $_.Name -notin $VarDefFilesW }
 
 			foreach ($Item in $WindowsFunctions)
