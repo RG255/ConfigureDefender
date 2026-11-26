@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [0.6] - 2026-11-11
 
+### Amended 2026-11-26
+
+- Added `LiveVersion.psd1` (states the live version; read only when no copy sits beside the version folders). The help of `Clear-MyFunctionTraceLog` shows in `Get-Help` again.
+
 ### Amended 2026-11-24
 
 - Amended 2026-11-24: catch-audit set is safe under strict mode (the vendored catch-audit functions no longer throw on a global variable that was never set, so a module running under `Set-StrictMode -Version Latest` records and reads back entries; behaviour with strict mode off is unchanged).
