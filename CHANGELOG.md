@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [0.6] - 2026-11-11
 
+### Amended 2026-12-01
+
+- Amended 2026-12-01 (vendored files): function-trace `-Detail` text is kept on one line (control characters become a space).
+- Re-vendored the shared functions: function trace: `-Option` 5, 6 and 7 also trace helper functions, new `Enable-MyFunctionTrace -Filter` (wildcards; cleared by `Disable-MyFunctionTrace`; a plain name also matches a function traced from a `begin` block, which the log shows as `Name<Begin>`), `-Option` values offered on Tab; loading the module no longer leaves VariableNotFound records in `$Error`; output-type declarations added.
+
+### Amended 2026-11-30
+
+- Re-vendored the shared CommonScripts set: the shared functions now carry the guarded function-trace stamp (or a `never traced` comment saying why not); no behaviour change while tracing is off.
+- Function trace now covers the GUI: its functions write a trace line when tracing is on (through a new forwarder in `Scripts\GUI-Helpers.ps1`); per-row and keystroke-driven functions are left out.
+- The status bar shows failures in red and successes in green (both bold); prompts and hints keep the normal colour. The colour comes from the message text (`Get-CDStatusKind` in `Scripts\GUI-Helpers.ps1`), so every existing message is covered.
+- Help window: new History tab and Status bar sections (colours, the Tamper Protection refusal), a blank line before each bullet on the Events tab, and the help window's close handler no longer names a parameter `$Sender` (an automatic variable).
+- The re-vendored catch-audit functions no longer leave VariableNotFound records in `$Error` when they create their globals.
+- A setting change that does not stick now checks whether Tamper Protection is on. If so, `Set-CDSetting` says so plainly (Tamper Protection is blocking this change, and where to turn it off) and does not record it as a fault; the Settings tab shows that sentence instead of the server's full error report. Otherwise the generic wording and the audit entry stay.
+- Fixed: after `Start-ConfigureDefenderGUI` closed, the console was left without a working ConfigureDefender (`Enable-MyFunctionTrace` and others "not recognized"). The GUI script re-imports the module from inside it, and that import now uses `-Global`. New test `Tests\GuiModuleReload.Tests.ps1`.
+
 ### Amended 2026-11-26
 
 - Added `LiveVersion.psd1` (states the live version; read only when no copy sits beside the version folders). The help of `Clear-MyFunctionTraceLog` shows in `Get-Help` again.

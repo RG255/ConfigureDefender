@@ -40,6 +40,7 @@ Function Set-CDSetting
 
 	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 
+	$KnownCause = $false
 	try
 	{
 		# A request string reaches this function as text, and a [bool] Set-MpPreference parameter rejects the
@@ -72,12 +73,24 @@ Function Set-CDSetting
 			if ($CompareError)
 			{ throw ("Defender accepted the command but {0} could not be confirmed: its value ('{1}') could not be compared with '{2}' ({3})." -f $Name, $After, $Value, $CompareError) }
 			if (-not $Same)
-			{ throw ("Defender accepted the command but {0} is still '{1}' (wanted '{2}'). Tamper Protection or a policy is probably blocking the change." -f $Name, $After, $Value) }
+			{
+				# One setting governing another: Tamper Protection being on is a known, expected reason, so confirm it and name it
+				# (and do not audit it as a fault); anything else keeps the generic wording.
+				$TamperOn = $false
+				try { $TamperOn = [bool](Get-MpComputerStatus -ErrorAction Stop).IsTamperProtected }
+				catch { Write-MyCatchAudit -Source 'Set-CDSetting: reading the Tamper Protection state' -ErrorRecord $_ }
+				if ($TamperOn)
+				{
+					$KnownCause = $true
+					throw ("Tamper Protection is on and is blocking this change: {0} is still '{1}' (wanted '{2}'). Turn Tamper Protection off in Windows Security > Virus & threat protection > Virus & threat protection settings, then try again." -f $Name, $After, $Value)
+				}
+				throw ("Defender accepted the command but {0} is still '{1}' (wanted '{2}'). Tamper Protection or a policy is probably blocking the change." -f $Name, $After, $Value)
+			}
 		}
 	}
 	catch
 	{
-		Write-MyCatchAudit -Source 'Set-CDSetting: writing Defender preference' -ErrorRecord $_
+		if (-not $KnownCause) { Write-MyCatchAudit -Source 'Set-CDSetting: writing Defender preference' -ErrorRecord $_ }
 		throw
 	}
 

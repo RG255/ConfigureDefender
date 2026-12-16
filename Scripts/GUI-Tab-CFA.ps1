@@ -176,11 +176,15 @@ $SplitCF.Panel2.Controls.Add($LvApps)
 $SplitCF.Panel2.Controls.Add($ToolStripApps)
 $TabCF.Controls.Add($SplitCF)
 
+# Traced with -Option 5, 6 or 7 only: runs on every filter keystroke (high-frequency UI event).
 function Update-AllowedAppsView
 {
 	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
 		Justification = 'GUI helper that only refreshes an in-memory WinForms control''s displayed state; changes no system/Defender state.')]
 	Param ()
+
+	If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 	$LvApps.Items.Clear()
 	if (-not $script:AllowedAppsCache) { Add-EmptyPlaceholder $LvApps; return }
 	$Filter = $AppsFilterBox.Text.Trim()
@@ -221,6 +225,7 @@ $AppsFilterBox.Add_TextChanged({ Update-AllowedAppsView })
 
 function Show-AllowedAppDialog ([string]$Title, [string]$Initial = '')
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$Dlg                 = New-Object System.Windows.Forms.Form
 	$Dlg.Text            = $Title
 	$Dlg.Size            = New-Object System.Drawing.Size(620, 130)

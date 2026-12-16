@@ -5,12 +5,40 @@
 # Forwarders for module-INTERNAL functions that the GUI calls
 # ---------------------------------------------------------------------------
 # ConfigureDefenderGUI.ps1 removes and re-imports the module as its very first step, so everything in the GUI (this file, the
-# tab scripts, every event handler) can see only the module's EXPORTED functions. Write-MyCatchAudit and Test-CDEntryMissing are
+# tab scripts, every event handler) can see only the module's EXPORTED functions. Write-MyFunctionTrace, Write-MyCatchAudit and Test-CDEntryMissing are
 # internal (as are Test-CDBroadExclusionPath and the rest). Calling one directly fails with "The term '...' is not recognized".
 # The functions below carry the SAME names as the internal ones and are defined in the GUI scope; they forward into the module's own scope, where the real ones live (inside that scope the module's
 # function is found first, so there is no recursion). Call sites stay as they were, and the silent-failure sweep still sees a
 # Write-MyCatchAudit call. A GUI script that needs another internal function needs a forwarder here too - a Pester test checks.
 
+function Write-MyFunctionTrace
+{
+	<#
+		.SYNOPSIS
+		GUI-scope forwarder to the module's internal Write-MyFunctionTrace (same parameters).
+	#>
+	[CmdletBinding()]
+	param
+	(
+		[String]$Detail = '',
+		[ValidateRange(0, 18)][Int]$SkipFrames = 0
+	)
+
+	# never traced: this forwards the trace itself, so a stamp would recurse.
+	try
+	{
+		$Mod = Get-Module ConfigureDefender
+		if (-not $Mod) { return }
+		# Two extra frames (this forwarder and the script block) so the log names the GUI function that called us.
+		& $Mod { param($D, $K) Write-MyFunctionTrace -Detail $D -SkipFrames $K } $Detail ($SkipFrames + 2)
+	}
+	catch
+	{
+		Write-MyCatchAudit -Source 'GUI Write-MyFunctionTrace forwarder: writing a function-trace line' -ErrorRecord $_
+	}
+}
+
+# never traced: forwards the catch audit, which the trace facility itself uses.
 function Write-MyCatchAudit
 {
 	<#
@@ -38,6 +66,7 @@ function Write-MyCatchAudit
 	}
 }
 
+# Traced with -Option 5, 6 or 7 only: per-item, runs once per allowed application in the list.
 function Test-CDEntryMissing
 {
 	<#
@@ -47,6 +76,9 @@ function Test-CDEntryMissing
 	[CmdletBinding()]
 	[OutputType([bool])]
 	param([AllowEmptyString()][AllowNull()][string]$Entry)
+
+	If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 
 	try
 	{
@@ -71,6 +103,7 @@ function Test-CDBroadExclusionPath
 	[OutputType([bool])]
 	param([AllowEmptyString()][AllowNull()][string]$Path)
 
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	try
 	{
 		$Mod = Get-Module ConfigureDefender
@@ -94,6 +127,7 @@ function Test-CDAllowedApplicationPath
 	[OutputType([PSCustomObject])]
 	param([AllowEmptyString()][AllowNull()][string]$Path)
 
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	try
 	{
 		$Mod = Get-Module ConfigureDefender
@@ -122,6 +156,7 @@ function Confirm-AllowedAppPath
 	[OutputType([bool])]
 	param([AllowEmptyString()][string]$Path)
 
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$V = Test-CDAllowedApplicationPath $Path
 	if ($V.Verdict -eq 'Ok') { return $true }
 	if ($V.Verdict -eq 'Reject')
@@ -133,6 +168,7 @@ function Confirm-AllowedAppPath
 	return ($Answer -eq 'Yes')
 }
 
+# Traced with -Option 5, 6 or 7 only: formatter, builds the prompt text only.
 function Get-CDRemoveMissingPrompt
 {
 	<#
@@ -142,6 +178,9 @@ function Get-CDRemoveMissingPrompt
 	[CmdletBinding()]
 	[OutputType([string])]
 	param([Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Entries, [int]$MaxShown = 25)
+
+	If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 
 	$Shown = @($Entries | Select-Object -First $MaxShown)
 	$Text  = "Remove these $($Entries.Count) entries from the Controlled Folder Access allowed applications?`n`n" + ($Shown -join "`n")
@@ -164,6 +203,7 @@ function Enter-GuiBusy
 	[CmdletBinding()]
 	param([string]$Text = 'Loading...')
 
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$StatusLabel.Text   = $Text
 	$Form.UseWaitCursor = $true
 	[System.Windows.Forms.Application]::DoEvents()
@@ -178,6 +218,7 @@ function Exit-GuiBusy
 	[CmdletBinding()]
 	param()
 
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$Form.UseWaitCursor = $false
 	[System.Windows.Forms.Cursor]::Current = [System.Windows.Forms.Cursors]::Default
 }
@@ -185,6 +226,7 @@ function Exit-GuiBusy
 # Quoting helper for command strings sent to the elevated server
 # ---------------------------------------------------------------------------
 
+# Traced with -Option 5, 6 or 7 only: converter, runs once per value quoted into a request.
 function ConvertTo-CDEscapedArg
 {
 	<#
@@ -204,6 +246,9 @@ function ConvertTo-CDEscapedArg
 	[OutputType([string])]
 	param([AllowEmptyString()][string]$Value)
 
+	If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
+
 	if ($Value -match '[\x00-\x1F]') { throw 'The value contains control characters and cannot be sent to the elevated server.' }
 	[regex]::Replace($Value, "(['‘’‚‛])", '$1$1')
 }
@@ -211,6 +256,30 @@ function ConvertTo-CDEscapedArg
 # ---------------------------------------------------------------------------
 # Status bar text helper
 # ---------------------------------------------------------------------------
+
+function Get-CDStatusKind
+{
+	<#
+		.SYNOPSIS
+		Classifies a status-bar message as 'Error' (red), 'Success' (green) or 'Neutral' (default colour).
+
+		.DESCRIPTION
+		Handlers assign plain text to the status label from over a hundred places, so the colour is decided from the text
+		in one place (the label's TextChanged handler). Failures are tested first: 'Removed 3, 1 error(s).' is an error.
+		Prompts and hints ('No items selected.', 'Select one event row.', 'Ready') stay neutral.
+	#>
+	param ([string]$Text)
+
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
+
+	if ($Text -match '^(Error|NOT applied|Operation failed|Save failed|Open failed|Could not|Not added|Unknown|Logging not started|Log Allows|WARNING)' -or
+		$Text -match ', [1-9]\d* error\(s\)' -or $Text -match 'could not be removed')
+	{ return 'Error' }
+	if ($Text -match '^(Set |Added |New entry added|Removed |Saved |Loaded |Showing |History:|SAC allow logging (ON|OFF|turned OFF|auto-off))' -or
+		$Text -match '^\d+ .*\bset( to|\.)' -or $Text -match '\bloaded \(' -or $Text -match '^Threat Actions loaded' -or $Text -match '^[^:]+: \d+ of \d+ shown')
+	{ return 'Success' }
+	return 'Neutral'
+}
 
 function Get-CDStatusSummary
 {
@@ -240,6 +309,8 @@ function Get-CDStatusSummary
 	[OutputType([string])]
 	param([AllowEmptyString()][AllowNull()][string]$Text, [int]$MaxLength = 220, [int]$ShortenTo = 0)
 
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
+
 	if ([string]::IsNullOrEmpty($Text)) { return '' }
 	if ($Text.Length -le $MaxLength -and $Text -notmatch "[\r\n]") { return $Text }
 	if ($ShortenTo -le 0) { $ShortenTo = $MaxLength }
@@ -266,6 +337,7 @@ function Get-CDStatusSummary
 	$Summary
 }
 
+# Traced with -Option 5, 6 or 7 only: formatter fired by the status bar TextChanged event.
 function Get-CDStatusDetail
 {
 	<#
@@ -282,6 +354,9 @@ function Get-CDStatusDetail
 	[CmdletBinding()]
 	[OutputType([string])]
 	param([AllowEmptyString()][AllowNull()][string]$Text)
+
+	If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 
 	if ([string]::IsNullOrEmpty($Text)) { return '' }
 	$Lines  = @($Text -split "\r?\n")
@@ -329,6 +404,7 @@ function Test-CDSettingMatch
 	[OutputType([bool])]
 	param($Actual, $Wanted)
 
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	try
 	{
 		if ($Wanted -is [bool])      { return ([bool]$Actual -eq $Wanted) }
@@ -344,6 +420,7 @@ function Test-CDSettingMatch
 
 function Test-ExclusionPath ([string]$Path)
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	# One rule for every entry point (typed, edited, or picked with Browse): Test-CDExclusionPath. This used to be a
 	# third, different rule set that rejected UNC paths and '?' wildcards the typed-in route accepts, and it set the
 	# status bar from inside a modal dialog where nobody could see it.
@@ -370,6 +447,7 @@ function Test-ExclusionPath ([string]$Path)
 
 function Write-OperationError ([string]$Operation, [object]$ErrorInfo)
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
 	$logPath = Join-Path $env:TEMP "ConfigureDefender-$(Get-Date -Format 'yyyyMMdd').log"
 
@@ -385,6 +463,7 @@ function Write-OperationError ([string]$Operation, [object]$ErrorInfo)
 
 function Show-ExclPathDialog ([string]$Title, [string]$Initial = '')
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$Dlg                 = New-Object System.Windows.Forms.Form
 	$Dlg.Text            = $Title
 	$Dlg.Size            = New-Object System.Drawing.Size(580, 130)
@@ -470,6 +549,7 @@ function Show-ExclPathDialog ([string]$Title, [string]$Initial = '')
 
 function Show-ExclProcessDialog ([string]$Title, [string]$Initial = '')
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$Dlg                 = New-Object System.Windows.Forms.Form
 	$Dlg.Text            = $Title
 	$Dlg.Size            = New-Object System.Drawing.Size(640, 130)
@@ -597,6 +677,7 @@ function Show-ExclProcessDialog ([string]$Title, [string]$Initial = '')
 
 function Show-SimpleTextDialog ([string]$Title, [string]$LabelText, [string]$Initial = '')
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$Dlg                 = New-Object System.Windows.Forms.Form
 	$Dlg.Text            = $Title
 	$Dlg.Size            = New-Object System.Drawing.Size(480, 125)
@@ -642,6 +723,7 @@ function Show-SimpleTextDialog ([string]$Title, [string]$LabelText, [string]$Ini
 
 function Test-CDExclusionProcess ([string]$Value)
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
 	# Disallowed characters (wildcards * and ? are permitted by Defender)
 	if ($Value -match '[<>"|]') { return $false }
@@ -658,6 +740,7 @@ function Test-CDExclusionProcess ([string]$Value)
 
 function Test-CDExclusionExtension ([string]$Value)
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
 	# Optional leading dot then only valid extension characters - no path chars, wildcards, or spaces
 	return ($Value -match '^\.?[^\s\\/:*?"<>|]+$')
@@ -665,6 +748,7 @@ function Test-CDExclusionExtension ([string]$Value)
 
 function Test-CDExclusionPath ([string]$Value)
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
 	# Disallowed characters (wildcards * and ? are permitted by Defender)
 	if ($Value -match '[<>"|]') { return $false }
@@ -679,6 +763,7 @@ function Test-CDExclusionPath ([string]$Value)
 
 function Test-CDIPAddress ([string]$Value)
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	# Plain IPv4 or IPv6
 	$Addr = $null
 	if ([System.Net.IPAddress]::TryParse($Value, [ref]$Addr)) { return $true }
@@ -708,6 +793,7 @@ $script:ExclTypes = [ordered]@{
 	IP   = @{ Button = 'IPs';        Tip = 'Show IP address exclusions';          Label = 'Exclusion IPs';        Column = 'IP Address';    Get = 'Get-CDExclusionIpAddress'; Set = 'Set-CDExclusionIpAddress'; Param = 'IpAddress'; Kind = 'IP';        AddTitle = 'Add Exclusion IP Address';     EditTitle = 'Edit Exclusion IP Address'; Prompt = 'IP address to exclude (IPv4 or IPv6):' }
 }
 
+# Traced with -Option 5, 6 or 7 only: formatter, builds the request text once per entry (a multi-remove calls it for each one).
 function Get-ExclCommand
 {
 	<#
@@ -727,10 +813,14 @@ function Get-ExclCommand
 		[Parameter(Mandatory)][ValidateSet('Add', 'Remove')][string]$Verb
 	)
 
+	If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
+
 	$Type = $script:ExclTypes[$Category]
 	"{0} -{1} '{2}' -{3}" -f $Type.Set, $Type.Param, (ConvertTo-CDEscapedArg $Value), $Verb
 }
 
+# Traced with -Option 5, 6 or 7 only: runs on every filter keystroke (high-frequency UI event).
 function Get-ExclFiltered
 {
 	<#
@@ -739,6 +829,9 @@ function Get-ExclFiltered
 	#>
 	[CmdletBinding()]
 	param($Items, [AllowEmptyString()][string]$Filter)
+
+	If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 
 	if (-not $Filter) { return $Items }
 	@($Items | Where-Object { ([string]$_).IndexOf($Filter, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 })
@@ -757,6 +850,7 @@ function Get-ExclValidation
 		[AllowEmptyString()][string]$Value
 	)
 
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	switch ($script:ExclTypes[$Category].Kind)
 	{
 		'Path'
@@ -798,6 +892,7 @@ function Confirm-ExclValue
 	[OutputType([bool])]
 	param([Parameter(Mandatory)][string]$Category, [AllowEmptyString()][string]$Value)
 
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$Problem = Get-ExclValidation -Category $Category -Value $Value
 	if ($null -ne $Problem)
 	{
@@ -828,6 +923,7 @@ function Show-ExclDialog
 		[string]$Initial = ''
 	)
 
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$Type  = $script:ExclTypes[$Category]
 	$Title = if ($Mode -eq 'Edit') { $Type.EditTitle } else { $Type.AddTitle }
 	switch ($Type.Kind)

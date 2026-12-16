@@ -776,16 +776,29 @@ Describe 'Set-CDSetting' {
 		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 0 -Exactly
 	}
 
-	It 'fails loudly when Defender accepts a boolean change but the value does not change (Tamper Protection)' {
+	It 'names Tamper Protection as the cause when it is on and the value does not change, and does not audit it as a fault' {
 		Mock -ModuleName ConfigureDefender Set-MpPreference {}
 		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ DisableArchiveScanning = $false } }
-		{ Set-CDSetting -Name 'DisableArchiveScanning' -Value $true } | Should -Throw -ExpectedMessage '*still*Tamper Protection*'
+		Mock -ModuleName ConfigureDefender Get-MpComputerStatus { [PSCustomObject]@{ IsTamperProtected = $true } }
+		Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
+		{ Set-CDSetting -Name 'DisableArchiveScanning' -Value $true } | Should -Throw -ExpectedMessage 'Tamper Protection is on and is blocking this change*still*try again.'
 		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 0 -Exactly
+		Should -Invoke -ModuleName ConfigureDefender Write-MyCatchAudit -Times 0 -Exactly
+	}
+
+	It 'keeps the generic wording and audits it when Tamper Protection is off and the value does not change' {
+		Mock -ModuleName ConfigureDefender Set-MpPreference {}
+		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ DisableArchiveScanning = $false } }
+		Mock -ModuleName ConfigureDefender Get-MpComputerStatus { [PSCustomObject]@{ IsTamperProtected = $false } }
+		Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
+		{ Set-CDSetting -Name 'DisableArchiveScanning' -Value $true } | Should -Throw -ExpectedMessage '*still*policy is probably blocking*'
+		Should -Invoke -ModuleName ConfigureDefender Write-MyCatchAudit -Times 1 -Exactly
 	}
 
 	It 'fails loudly for the request text $true when the value does not change' {
 		Mock -ModuleName ConfigureDefender Set-MpPreference {}
 		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ DisableArchiveScanning = $false } }
+		Mock -ModuleName ConfigureDefender Get-MpComputerStatus { [PSCustomObject]@{ IsTamperProtected = $false } }
 		{ Set-CDSetting -Name 'DisableArchiveScanning' -Value '$true' } | Should -Throw -ExpectedMessage '*still*'
 	}
 
@@ -799,6 +812,7 @@ Describe 'Set-CDSetting' {
 	It 'fails loudly when an integer setting does not change' {
 		Mock -ModuleName ConfigureDefender Set-MpPreference {}
 		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ CloudExtendedTimeout = 10 } }
+		Mock -ModuleName ConfigureDefender Get-MpComputerStatus { [PSCustomObject]@{ IsTamperProtected = $false } }
 		{ Set-CDSetting -Name 'CloudExtendedTimeout' -Value 20 } | Should -Throw -ExpectedMessage '*still*'
 	}
 
@@ -1510,6 +1524,25 @@ Describe 'GUI scripts only call functions the GUI can actually see' {
 			Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
 			try { throw 'boom for the forwarder test' } catch { Write-MyCatchAudit -Source 'forwarder test' -ErrorRecord $_ }
 			Should -Invoke -ModuleName ConfigureDefender Write-MyCatchAudit -Times 1 -Exactly -ParameterFilter { $Source -eq 'forwarder test' -and $ErrorRecord.Exception.Message -eq 'boom for the forwarder test' }
+		}
+
+		It 'Write-MyFunctionTrace forwards into the module and names the GUI function that called it' {
+			$Def = $Script:HelpersAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Write-MyFunctionTrace' }, $true)
+			. ([scriptblock]::Create($Def.Extent.Text))
+			$Saved = $env:ProgramData, $env:MyFunctionTraceSessionId, $env:MyFunctionTraceFilter
+			try
+			{
+				# The log path is built from ProgramData at call time, so the real trace log is never touched.
+				$env:ProgramData = Join-Path $TestDrive 'trace'
+				$env:MyFunctionTraceSessionId = 'fwdtest'
+				$env:MyFunctionTraceFilter = $null
+				function Test-GuiTraceCaller { Write-MyFunctionTrace }
+				Test-GuiTraceCaller
+				$Lines = @(Get-Content -LiteralPath (Join-Path $env:ProgramData 'FunctionTrace\FunctionTrace-Session-fwdtest.log'))
+				$Lines.Count | Should -Be 1
+				$Lines[0] | Should -Match 'Function:\[Test-GuiTraceCaller\]'
+			}
+			finally { $env:ProgramData, $env:MyFunctionTraceSessionId, $env:MyFunctionTraceFilter = $Saved }
 		}
 
 		It 'Write-MyCatchAudit forwards -Teardown too' {

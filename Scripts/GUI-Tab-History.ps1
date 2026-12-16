@@ -95,8 +95,11 @@ $PnlHistRes.Controls.Add($LvHistRes)
 #endregion
 
 #region Helpers
+# Traced with -Option 5, 6 or 7 only: per-row, runs once per history row.
 function Get-HistItemColor ([string]$Status, [bool]$ActionSuccess, [bool]$IsActive)
 {
+	If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 	if ($IsActive)                                                              { return [System.Drawing.Color]::DarkOrange }
 	if ($Status -match 'Failed')                                                { return [System.Drawing.Color]::DarkRed }
 	if ($Status -in 'Cleaned', 'Quarantined', 'Removed' -and $ActionSuccess)   { return [System.Drawing.Color]::DarkGreen }
@@ -104,8 +107,11 @@ function Get-HistItemColor ([string]$Status, [bool]$ActionSuccess, [bool]$IsActi
 	[System.Drawing.Color]::Black
 }
 
+# Traced with -Option 5, 6 or 7 only: converter, runs once per resource row.
 function ConvertTo-HistResourceRow ([string]$Raw)
 {
+	If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 	if      ($Raw -match '^webfile:_(.+?)\|') { [PSCustomObject]@{ Type = 'Web';  Path = $Matches[1] } }
 	elseif  ($Raw -match '^file:_(.+)')       { [PSCustomObject]@{ Type = 'File'; Path = $Matches[1] } }
 	else                                      { [PSCustomObject]@{ Type = '';     Path = $Raw } }
@@ -113,6 +119,7 @@ function ConvertTo-HistResourceRow ([string]$Raw)
 
 function Get-HistSinceDate
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	switch ($TsCbHistSince.SelectedItem)
 	{
 		'Last 7 Days'    { return (Get-Date).AddDays(-7) }

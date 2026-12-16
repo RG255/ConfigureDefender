@@ -139,11 +139,12 @@ public static extern uint QueryDosDevice(string lpDeviceName, System.Text.String
 				$sb = New-Object System.Text.StringBuilder 512
 				if ([CDNative.Dev]::QueryDosDevice("$dl`:", $sb, 512) -ne 0) { $DevMap[$sb.ToString()] = "$dl`:" }
 			}
-			# Per-item helper called once per event row while the enclosing (already-traced) Get-CDEvent
-			# assembles its result - deliberately NOT given its own trace stamp/try-catch, same exemption
-			# as DnsBinaryReader's per-element read methods (see the function-trace plan doc).
+			# Per-item helpers, called once per event row: no try-catch of their own.
+			# Traced with -Option 5, 6 or 7 only: per-row helper.
 			function Convert-Dev([string]$p)
 			{
+				If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 				if (-not $p) { return $p }
 				foreach ($dev in $DevMap.Keys)
 				{
@@ -155,17 +156,21 @@ public static extern uint QueryDosDevice(string lpDeviceName, System.Text.String
 
 			$SacRaw = @(Read-CDEventLog -FilterHashtable @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational'; Id = @(3076, 3077, 3033, 3034, 3089, 3118); StartTime = $Since })
 
-			# Per-item helper (see Convert-Dev comment above) - exempt from trace/try-catch.
+			# Traced with -Option 5, 6 or 7 only: per-row helper, no try-catch of its own.
 			function ConvertTo-EventDataHash ($EvRecord)
 			{
+				If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 				$Hash = @{}
 				foreach ($d in ([xml]$EvRecord.ToXml()).Event.EventData.Data) { $Hash[$d.Name] = $d.'#text' }
 				return $Hash
 			}
 			# SI_SIGNING_LEVEL - only the well-established values are named; others show the raw number
-			# Per-item helper (see Convert-Dev comment above) - exempt from trace/try-catch.
+			# Traced with -Option 5, 6 or 7 only: per-row helper, no try-catch of its own.
 			function Get-SignLevelName ([string]$n)
 			{
+				If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 				switch ($n)
 				{
 					'0'  { 'Unchecked' }
@@ -324,9 +329,11 @@ public static extern uint QueryDosDevice(string lpDeviceName, System.Text.String
 				$sb = New-Object System.Text.StringBuilder 512
 				if ([CDNative.Dev]::QueryDosDevice("$dl`:", $sb, 512) -ne 0) { $DevMapA[$sb.ToString()] = "$dl`:" }
 			}
-			# Per-item helper (see Convert-Dev comment above) - exempt from trace/try-catch.
+			# Traced with -Option 5, 6 or 7 only: per-row helper, no try-catch of its own.
 			function Convert-DevA([string]$p)
 			{
+				If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 				if (-not $p) { return $p }
 				foreach ($dev in $DevMapA.Keys)
 				{
@@ -335,9 +342,11 @@ public static extern uint QueryDosDevice(string lpDeviceName, System.Text.String
 				}
 				return $p
 			}
-			# Per-item helper (see Convert-Dev comment above) - exempt from trace/try-catch.
+			# Traced with -Option 5, 6 or 7 only: per-row helper, no try-catch of its own.
 			function Get-LevelA([string]$n)
 			{
+				If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 				switch ($n) { '0' { 'Unchecked' } '1' { 'Unsigned' } '2' { 'Enterprise' } '4' { 'Authenticode' } '8' { 'Microsoft' } '12' { 'Windows' } '14' { 'WindowsTCB' } default { if ($n) { "Level $n" } else { '' } } }
 			}
 

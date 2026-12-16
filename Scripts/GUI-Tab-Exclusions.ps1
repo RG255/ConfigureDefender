@@ -103,6 +103,7 @@ $TabExcl.Controls.Add($ToolStripExcl)
 # --- Category switcher ---
 function Switch-ExclCategory ([string]$Cat)
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$script:ExclCategory   = $Cat
 	$LblExclPrompt.Visible = $false
 	foreach ($Key in $script:ExclTypes.Keys)
@@ -116,6 +117,7 @@ function Switch-ExclCategory ([string]$Cat)
 
 function Show-ExclActionBar
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$SepExclActions.Visible   = $true
 	$TsBtnExclRefresh.Visible = $true
 	$TsBtnExclAdd.Visible     = $true
@@ -126,11 +128,15 @@ function Show-ExclActionBar
 }
 
 # --- Update / filter ---
+# Traced with -Option 5, 6 or 7 only: runs on every filter keystroke (high-frequency UI event).
 function Update-ExclView
 {
 	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
 		Justification = 'GUI helper that only refreshes an in-memory WinForms control''s displayed state; changes no system/Defender state.')]
 	Param ([string]$Cat)
+
+	If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 	$Type = $script:ExclTypes[$Cat]
 	$Ui   = $script:ExclUi[$Cat]
 	$Lv   = $Ui.Lv
@@ -156,6 +162,7 @@ $ExclFilterBox.Add_TextChanged({ if ($script:ExclCategory) { Update-ExclView $sc
 # --- Refresh ---
 function Invoke-ExclRefresh
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	if ($script:ExclRefreshing) { return }
 	$Cat = $script:ExclCategory
 	if (-not $Cat) { return }
@@ -200,6 +207,7 @@ $TsBtnExclAdd.Add_Click({
 # --- Edit (double-click an entry) ---
 function Edit-ExclEntry ([string]$Cat)
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$Li = $script:ExclUi[$Cat].Lv.FocusedItem
 	if (-not $Li -or $Li.Tag -eq '$placeholder') { return }
 	$OldVal = $Li.Text

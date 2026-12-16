@@ -327,6 +327,7 @@ $TsBtnEvAdd.Add_Click({
 # selectable text box so the whole record can be dragged/Ctrl+C'd or copied wholesale.
 function Show-SacDetailsDialog ($EvObj)
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$Lines = New-Object System.Collections.Generic.List[string]
 	if ($EvObj.Details)
 	{
@@ -403,8 +404,11 @@ $LvEvents.Add_DoubleClick($EvShowDetails)
 # re-enabled, so let the user save a capture to CSV and reload it later for viewing. ---------
 
 # Populate the events grid from an arbitrary array of event objects (used by Open).
+# Traced with -Option 5, 6 or 7 only: runs on every Find keystroke (high-frequency UI event).
 function Add-EvRowsToGrid ($Events)
 {
+	If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 	$LvEvents.BeginUpdate()
 	try
 	{
@@ -430,6 +434,7 @@ function Add-EvRowsToGrid ($Events)
 # Flatten allow rows (top-level + Details) to CSV via a Save dialog. Returns $true if written.
 function Save-SacAllowCapture ($Rows)
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	if (-not $Rows -or $Rows.Count -eq 0) { $StatusLabel.Text = 'Nothing to save (no SAC allows or blocks this session).'; return $false }
 	$Sfd = New-Object System.Windows.Forms.SaveFileDialog
 	$Sfd.Title    = 'Save SAC capture (allows + blocks in the same window)'
@@ -460,6 +465,7 @@ function Save-SacAllowCapture ($Rows)
 # merged and sorted chronologically so a saved file shows the full allow/block sequence.
 function Get-SacCapture
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	# THROW on a failed read rather than degrading to an empty list. This output is written to a
 	# SAVED EVIDENCE FILE, so a swallowed read failure produced a file that looked complete while
 	# silently missing events - the worst possible outcome for evidence. Callers are ready for it:
@@ -484,8 +490,11 @@ $script:GridLoaded = $false   # $true when the grid holds an opened CSV (vs a li
 $script:EvFindBusy = $false
 
 # Rows from the current grid set (GridRows) matching the Find text in ANY column / detail (empty = all).
+# Traced with -Option 5, 6 or 7 only: runs on every Find keystroke (high-frequency UI event).
 function Get-EvFilteredRow
 {
+	If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 	$Src = @($script:GridRows)
 	if ($Src.Count -eq 0) { return @() }
 	$Find = $TsTxtFind.Text.Trim()
@@ -497,8 +506,11 @@ function Get-EvFilteredRow
 }
 
 # Re-show the grid from GridRows honouring the current Find text.
+# Traced with -Option 5, 6 or 7 only: runs on every Find keystroke (high-frequency UI event).
 function Show-EvGridFilter
 {
+	If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 	if ($null -eq $script:GridRows) { return }
 	$Rows = @(Get-EvFilteredRow)
 	Add-EvRowsToGrid $Rows
@@ -603,6 +615,7 @@ function Invoke-SacLoggingOff
 	[OutputType([PSCustomObject])]
 	param()
 
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$Ok  = $false
 	$Why = ''
 	try

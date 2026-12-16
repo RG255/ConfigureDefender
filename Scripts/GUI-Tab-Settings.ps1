@@ -33,6 +33,7 @@ function Update-SettingsView
 	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
 		Justification = 'GUI helper that only refreshes an in-memory WinForms control''s displayed state; changes no system/Defender state.')]
 	Param ()
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$LvSettings.Items.Clear()
 	if (-not $script:SettingsCache) { return }
 	foreach ($S in $script:SettingsCache)
@@ -82,6 +83,7 @@ $TsBtnSettingsRefresh.Add_Click({
 # Edit dialog - adapts controls to Bool/Enum/Int type
 function Show-SettingEditDialog ([PSCustomObject]$Setting)
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$Dlg                 = New-Object System.Windows.Forms.Form
 	$Dlg.Text            = "Edit: $($Setting.FriendlyName)"
 	$Dlg.Size            = New-Object System.Drawing.Size(420, 210)
@@ -234,15 +236,24 @@ $LvSettings.Add_DoubleClick({
 				$SRP    = Get-CDSRP
 				$Name   = $Setting.Name
 				$ValStr = if ($NewVal -is [bool]) { if ($NewVal) { '$true' } else { '$false' } } else { "$NewVal" }
-				$SRP.DataObject = "Set-CDSetting -Name '$Name' -Value $ValStr" | Send-Request @SRP
+				# 6>$null: NamedPipe prints the server's full error report on the console for a failed request; this tab shows the
+				# cause itself (known Tamper Protection block) and re-emits any other error text below.
+				$SRP.DataObject = "Set-CDSetting -Name '$Name' -Value $ValStr" | Send-Request @SRP 6>$null
 				$ReqError = $SRP.DataObject.Error
+				$TamperText = $null
+				if ($ReqError -and (($ReqError -replace '\s+', ' ') -match '(Tamper Protection is on and is blocking this change.*?then try again\.)'))
+				{ $TamperText = $Matches[1] }
+				elseif ($ReqError)
+				{ Write-Information -MessageData $ReqError -InformationAction Continue }
 				# Never show the value we TYPED as if it were Defender's. Tamper Protection (or a policy) can accept a
 				# change without error and leave the setting alone, so re-read the real values every time - after a
 				# failure as well, so the list falls back to what Defender actually holds.
 				$script:SettingsCache = @(Get-CDSetting)
 				Update-SettingsView
 				$Now = $script:SettingsCache | Where-Object { $_.Name -eq $Name } | Select-Object -First 1
-				if ($ReqError)
+				if ($TamperText)
+				{ $StatusLabel.Text = "NOT applied: $($Setting.FriendlyName). $TamperText" }
+				elseif ($ReqError)
 				{ $StatusLabel.Text = "Error: $ReqError" }
 				elseif ($Now -and -not (Test-CDSettingMatch $Now.Value $NewVal))
 				{ $StatusLabel.Text = "NOT applied: $($Setting.FriendlyName) is still $($Now.Value) (wanted $ValStr). Tamper Protection or a policy may be blocking the change." }

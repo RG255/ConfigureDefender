@@ -71,12 +71,14 @@ $Channel = 'Microsoft-Windows-CodeIntegrity/Verbose'
 
 if (-not $Match -and $Path) { $Match = [System.IO.Path]::GetFileNameWithoutExtension($Path) }
 
+# never traced: converter, runs once per event; standalone script without Write-MyFunctionTrace.
 function ConvertTo-CiHash ($EvRecord)
 {
 	$Hash = @{}
 	foreach ($d in ([xml]$EvRecord.ToXml()).Event.EventData.Data) { $Hash[$d.Name] = $d.'#text' }
 	return $Hash
 }
+# never traced: converter, runs once per event; standalone script without Write-MyFunctionTrace.
 function Get-CiLevelName ([string]$n)
 {
 	switch ($n)

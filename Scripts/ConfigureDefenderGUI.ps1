@@ -52,7 +52,9 @@
 Remove-Module ConfigureDefender -Force -ErrorAction SilentlyContinue
 # Import the module that lives NEXT TO this script (this file is in <module>\Scripts), so it always matches the version it ships with;
 # a hardcoded -RequiredVersion had to be bumped by hand on every branch and silently loaded an older copy if it was missed.
-Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'ConfigureDefender.psd1') -Force -ErrorAction Stop
+# -Global: when Start-ConfigureDefenderGUI runs this script, the module it belongs to has just been removed; a local import would
+# vanish with this script's scope and leave the console with no working ConfigureDefender after the window closes.
+Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'ConfigureDefender.psd1') -Force -Global -ErrorAction Stop
 #endregion
 
 #region Assemblies
@@ -64,6 +66,7 @@ Add-Type -AssemblyName System.Drawing
 #region Helpers
 function Get-CDSRP
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	# Returns the SendRequestParams hashtable, opening (or re-opening) the pipe session
 	# if needed. Checks health on EVERY call via Test-CDPipeSession, not only on the
 	# first - a session that was open at the start of the GUI session can die later
@@ -119,8 +122,11 @@ function Get-CDSRP
 	$SRP
 }
 
+# Traced with -Option 5, 6 or 7 only: per-row, runs once per ASR rule row.
 function Get-ASRItemColor ([string]$Action)
 {
+	If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 	switch ($Action)
 	{
 		'Blocked'  { [System.Drawing.Color]::DarkRed }
@@ -133,6 +139,7 @@ function Get-ASRItemColor ([string]$Action)
 
 function Show-CDHelp
 {
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	if ($script:HelpForm -and -not $script:HelpForm.IsDisposed)
 	{
 		$script:HelpForm.BringToFront()
@@ -223,17 +230,21 @@ Displays recent ASR, CFA and Smart App Control (SAC) events. ASR/CFA come
 from the Windows Defender log; SAC comes from the Code Integrity log.
 
   - Use the Filter combo to show All, ASR, CFA or SAC events.
+
   - Use the Since combo to limit results by date; choose Custom Date to
     pick a specific day. Note: SAC blocks only occur when a blocked app
     is launched, so the default "Since Boot" is often empty - widen it to
     Last 7 Days to see recent SAC blocks.
+
   - Select one ASR/CFA row, then click Add as Exclusion to add that file
     path as an exclusion. (SAC blocks cannot be fixed with an exclusion;
     they need the Smart App Control on/off toggle or a WDAC allow rule.)
+
   - Select a SAC row and click Details (or double-click it) to see the
     full block record - reason, SHA256, requested/validated signing level,
     signer, reputation and SAC policy. The dialog text is selectable and
     has Copy All / Copy SHA256 buttons.
+
   - "Why did an app PASS?" SAC only logs blocks by default; allow
     decisions live in the disabled CodeIntegrity/Verbose channel. To
     capture them, run Scripts\Trace-SmartAppControl.ps1 from an elevated
@@ -241,9 +252,55 @@ from the Windows Defender log; SAC comes from the Code Integrity log.
     Then choose the SAC-Allow filter here and Refresh to see the allow
     decisions (green) with the validated signing level / reputation that
     earned trust - compare these against the red block rows.
+
+HISTORY TAB
+-----------
+Lists the threats Windows Defender has detected on this PC, one row per
+detection: when it was detected, the threat name, severity, status, the
+action taken, the source, the user and the process.
+
+  - Click Refresh to load the list. After the first load, changing the
+    Filter or Since combo reloads it automatically.
+
+  - Use the Filter combo to show All detections, only those still Active,
+    those Remediated, or those where the action Failed.
+
+  - Use the Since combo to limit results by date (All Time / Last 7 Days /
+    Last 30 Days / Last Year / Custom Date). Custom Date asks you to pick
+    a day.
+
+  - Click Resources [+] to show the files and web addresses involved in
+    the selected detection in a panel below the list ([-] hides it).
+
+  - Row colours: orange = still active, red = the action failed,
+    green = cleaned, quarantined or removed, grey = allowed or no action,
+    black = anything else.
+
+STATUS BAR (bottom of the window)
+---------------------------------
+The left side shows the result of the last action.
+
+  - GREEN text = it worked (a change was applied and confirmed, or a list
+    was loaded).
+
+  - RED text = it failed or was not applied. Read the message: it says why.
+
+  - Normal black text = progress or a hint (Ready, No items selected...).
+
+  - Long error text is cut short; hover over the status bar to see the
+    full detail.
+
+  - A Settings change can be refused even though Defender accepted the
+    command. When Tamper Protection is on, Defender silently ignores
+    changes to protection settings such as Real-time monitoring. The tool
+    re-reads the setting and shows a red "NOT applied" message naming
+    Tamper Protection. Turn it off in Windows Security > Virus & threat
+    protection > Virus & threat protection settings, then try again.
+
+  - Help (bottom right) opens this window.
 "@
 	$script:HelpForm.Controls.Add($HelpRtb)
-	$script:HelpForm.Add_FormClosed({ param($Sender, $E) $Sender.Dispose() })
+	$script:HelpForm.Add_FormClosed({ param($Closed) $Closed.Dispose() })
 	$script:HelpForm.Show($Form)
 }
 #endregion
@@ -295,6 +352,8 @@ $StatusBar.Items.Add($StatusLabel) | Out-Null
 # the whole GUI. Whatever is assigned is cut down to a short summary (Get-CDStatusSummary) and the full text is kept
 # as the hover tooltip.
 $StatusBar.ShowItemToolTips = $true
+$script:StatusFontNormal    = $StatusLabel.Font
+$script:StatusFontBold      = New-Object System.Drawing.Font($StatusLabel.Font, [System.Drawing.FontStyle]::Bold)
 $script:StatusSummarising   = $false
 $StatusLabel.Add_TextChanged({
 		# Guarded: this runs for EVERY assignment to the status bar, so a failure here must never throw into the code that
@@ -303,6 +362,13 @@ $StatusLabel.Add_TextChanged({
 		{
 			if ($script:StatusSummarising) { return }
 			$Raw   = [string]$StatusLabel.Text
+			# Red for failures, green for successes, default for everything else (classified from the text, see Get-CDStatusKind).
+			switch (Get-CDStatusKind $Raw)
+			{
+				'Error'   { $StatusLabel.ForeColor = [System.Drawing.Color]::FromArgb(192, 0, 0); $StatusLabel.Font = $script:StatusFontBold }
+				'Success' { $StatusLabel.ForeColor = [System.Drawing.Color]::FromArgb(0, 128, 0); $StatusLabel.Font = $script:StatusFontBold }
+				default   { $StatusLabel.ForeColor = [System.Drawing.SystemColors]::ControlText; $StatusLabel.Font = $script:StatusFontNormal }
+			}
 			# Shorten to 140 so the hint fits inside the window; single lines up to 220 characters are left as they are
 			$Short = Get-CDStatusSummary $Raw -MaxLength 220 -ShortenTo 140
 			if ($Short -ne $Raw)
@@ -352,14 +418,18 @@ function New-Tab
 {
 	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'GUI helper that only builds an in-memory WinForms TabPage; changes no system state')]
 	Param ([string]$Title)
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$Tab      = New-Object System.Windows.Forms.TabPage
 	$Tab.Text = $Title
 	$TabControl.TabPages.Add($Tab)
 	$Tab
 }
 
+# Traced with -Option 5, 6 or 7 only: runs on every list refresh, filter keystrokes included (high-frequency UI event).
 function Add-EmptyPlaceholder ([System.Windows.Forms.ListView]$Lv, [string]$Text = '(nothing configured)')
 {
+	If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
+
 	if ($Lv.Items.Count -eq 0)
 	{
 		$Pi           = New-Object System.Windows.Forms.ListViewItem($Text)
