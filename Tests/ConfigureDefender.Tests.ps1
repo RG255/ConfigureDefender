@@ -65,11 +65,11 @@ Describe 'Module Import' {
 		(Get-Module -Name ConfigureDefender).Version.ToString() | Should -Be '0.6'
 	}
 
-	It 'requires NamedPipe 0.18 exactly' {
+	It 'requires NamedPipe 0.19 exactly' {
 		$Req = @((Import-PowerShellDataFile (Join-Path $Script:ModulePath 'ConfigureDefender.psd1')).RequiredModules)
 		$Req.Count | Should -Be 1
 		$Req[0].ModuleName | Should -BeExactly 'NamedPipe'
-		$Req[0].RequiredVersion | Should -BeExactly '0.18'
+		$Req[0].RequiredVersion | Should -BeExactly '0.19'
 	}
 
 	It 'Should have the correct GUID' {

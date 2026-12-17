@@ -21,7 +21,7 @@ A PowerShell module for managing Microsoft Defender configuration on Windows 10/
 
 - Windows 10 / Windows 11
 - Windows PowerShell 5.1
-- [NamedPipe module v0.18](https://github.com/RG255/NamedPipe) (ConfigureDefender 0.6 is pinned to exactly this version)
+- [NamedPipe module v0.19](https://github.com/RG255/NamedPipe) (ConfigureDefender 0.6 is pinned to exactly this version)
 
 ## Installation
 

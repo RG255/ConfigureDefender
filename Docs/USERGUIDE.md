@@ -21,11 +21,14 @@ Write operations that require elevation are routed through a NamedPipe elevated 
 - Inspect Defender event log (ASR and CFA violations)
 - GUI front-end with elevation via NamedPipe (no UAC prompt on each action)
 
-**Dependencies:** NamedPipe module v0.18 (pinned: `RequiredVersion = '0.18'` in the manifest), PowerShell 5.1+, Windows only.
+**Dependencies:** NamedPipe module v0.19 (pinned: `RequiredVersion = '0.19'` in the manifest), PowerShell 5.1+, Windows only.
 NamedPipe 0.17 and later check every line sent between the GUI and the elevated server (length, an authentication code and a request
 id), so a damaged, forged or replayed message is refused with an error beginning `Pipe frame rejected`. That should never appear in
 normal use; if it does, see the NamedPipe user guide. NamedPipe 0.18 also checks that the elevated process serving the pipe is the one
 that was started; if the GUI ever reports that it is refusing to use the pipe, close the GUI and open it again.
+NamedPipe 0.19 additionally refuses to start the elevated server (before any UAC prompt) when NamedPipe or ConfigureDefender sits in a
+folder that is not admin-only, or when that cannot be verified. Installed under Program Files (see Installation) nothing is refused; running
+the module from a source or synced folder and opening the elevated session gives an error naming the folder.
 
 ## Architecture
 
@@ -980,7 +983,7 @@ a dropped session transparently.
 
 ### "Module not found" in elevated server
 Ensure ConfigureDefender is deployed to a path in `$env:PSModulePath` (e.g.
-`C:\Program Files\WindowsPowerShell\Modules\ConfigureDefender\0.6\`). NamedPipe 0.18 must be installed beside it.
+`C:\Program Files\WindowsPowerShell\Modules\ConfigureDefender\0.6\`). NamedPipe 0.19 must be installed beside it.
 
 ### Get-CDEvent returns nothing (or the Events tab / SAC filter is empty)
 The event log query defaults to events since the last boot. Use `-Since` with an earlier

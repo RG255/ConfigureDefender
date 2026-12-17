@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [0.6] - 2026-11-11
 
+### Amended 2026-12-17
+
+- Now requires NamedPipe 0.19 (was 0.18); no code change. NamedPipe 0.19 refuses to start an elevated server from a folder that is not admin-only: run the module from its installed location under Program Files (the normal case) and nothing changes. Running it from a source or synced folder with elevation is now refused before the UAC prompt.
+
 ### Amended 2026-12-01
 
 - Amended 2026-12-01 (vendored files): function-trace `-Detail` text is kept on one line (control characters become a space).
