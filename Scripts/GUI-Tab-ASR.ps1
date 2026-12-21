@@ -15,7 +15,7 @@ $ASRActionHandler = {
 		foreach ($Li in $Selected)
 		{
 			$GUID = $Li.Tag
-			$SRP.DataObject = ('Set-CDASRRule -GUID ''{0}'' -Action {1}' -f (ConvertTo-CDEscapedArg ([string]$GUID)), $Action) | Send-Request @SRP
+			$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDASRRule' -Parameters @{ GUID = [string]$GUID; Action = [string]$Action }
 			if ($SRP.DataObject.Error)
 			{
 				$ErrCount++

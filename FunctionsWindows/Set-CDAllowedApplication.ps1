@@ -39,6 +39,7 @@ Function Set-CDAllowedApplication
 	(
 		[Parameter(Mandatory, ParameterSetName = 'Add')]
 		[Parameter(Mandatory, ParameterSetName = 'Remove')]
+		[ValidateLength(1, 32767)]
 		[string]$Path,
 
 		[Parameter(ParameterSetName = 'Add')]
@@ -71,6 +72,7 @@ Function Set-CDAllowedApplication
 			}
 			'Remove'
 			{
+				if ($Path -match '[\x00-\x1F]') { throw "Not removed: '$Path' contains a control character." }
 				Remove-MpPreference -ControlledFolderAccessAllowedApplications $Path
 				$Audit.Add("Defender Controlled Folder Access allowed application removed: $Path")
 			}
@@ -94,7 +96,7 @@ Function Set-CDAllowedApplication
 	{
 		# Entries removed before a failure were still removed: record them as well
 		foreach ($Line in $Audit) { Write-CDAuditEvent -EventId 4005 -Message $Line }
-		If ($_.Exception.Message -notlike 'Not added:*') { Write-MyCatchAudit -Source 'Set-CDAllowedApplication: writing allowed-application entry' -ErrorRecord $_ }   # a refused path is the caller's mistake, not a fault
+		If ($_.Exception.Message -notlike 'Not added:*' -and $_.Exception.Message -notlike 'Not removed:*') { Write-MyCatchAudit -Source 'Set-CDAllowedApplication: writing allowed-application entry' -ErrorRecord $_ }   # a refused path is the caller's mistake, not a fault
 		throw
 	}
 

@@ -65,11 +65,12 @@ Describe 'Module Import' {
 		(Get-Module -Name ConfigureDefender).Version.ToString() | Should -Be '0.6'
 	}
 
-	It 'requires NamedPipe 0.19 exactly' {
+	It 'requires the live NamedPipe version exactly (Modules\NamedPipe\LiveVersion.psd1)' {
 		$Req = @((Import-PowerShellDataFile (Join-Path $Script:ModulePath 'ConfigureDefender.psd1')).RequiredModules)
 		$Req.Count | Should -Be 1
 		$Req[0].ModuleName | Should -BeExactly 'NamedPipe'
-		$Req[0].RequiredVersion | Should -BeExactly '0.19'
+		$Live = (Import-PowerShellDataFile -LiteralPath (Join-Path (Split-Path (Split-Path $Script:ModulePath)) 'NamedPipe\LiveVersion.psd1')).LiveVersion
+		$Req[0].RequiredVersion | Should -BeExactly $Live
 	}
 
 	It 'Should have the correct GUID' {
@@ -545,6 +546,60 @@ Describe 'Set-CDASRExclusion' {
 }
 
 # ============================================================
+Describe 'Set-CDASRExclusion validates a path on Add only, with the same rule as Set-CDExclusionPath' {
+	BeforeEach {
+		Mock -ModuleName ConfigureDefender Add-MpPreference {}
+		Mock -ModuleName ConfigureDefender Remove-MpPreference {}
+		Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
+		Mock -ModuleName ConfigureDefender Write-CDAuditEvent {}
+	}
+
+	It 'Add refuses <Name> and never calls Defender' -ForEach @(
+		@{ Name = 'a whitespace-only path'; Path = '   ' }
+		@{ Name = 'a path with <';          Path = 'C:\a<b' }
+		@{ Name = 'a path with >';          Path = 'C:\a>b' }
+		@{ Name = 'a path with a quote';    Path = 'C:\a"b' }
+		@{ Name = 'a path with |';          Path = 'C:\a|b' }
+	) {
+		{ Set-CDASRExclusion -Path $Path -Add } | Should -Throw
+		Should -Invoke Add-MpPreference -ModuleName ConfigureDefender -Times 0 -Exactly
+		Should -Invoke Write-CDAuditEvent -ModuleName ConfigureDefender -Times 0 -Exactly
+	}
+
+	It 'Add accepts a good path, a wildcard path and a UNC path' -ForEach @(
+		@{ Path = 'C:\MyApp\' }
+		@{ Path = 'C:\Temp\*.tmp' }
+		@{ Path = '\\nas\share\tool' }
+	) {
+		Set-CDASRExclusion -Path $Path -Add
+		Should -Invoke Add-MpPreference -ModuleName ConfigureDefender -Times 1 -Exactly -ParameterFilter { $AttackSurfaceReductionOnlyExclusions -eq $Path }
+	}
+
+	It 'Remove still works for an entry the add checks would refuse' -ForEach @(
+		@{ Path = '   ' }
+		@{ Path = 'C:\a<b' }
+		@{ Path = 'C:\a"b|c>d' }
+	) {
+		{ Set-CDASRExclusion -Path $Path -Remove } | Should -Not -Throw
+		Should -Invoke Remove-MpPreference -ModuleName ConfigureDefender -Times 1 -Exactly -ParameterFilter { $AttackSurfaceReductionOnlyExclusions -eq $Path }
+	}
+
+	It 'both exclusion functions use the one shared helper, not a copy of the rule' {
+		foreach ($Name in 'Set-CDASRExclusion', 'Set-CDExclusionPath')
+		{
+			$Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Script:ModulePath "FunctionsWindows\$Name.ps1"), [ref]$null, [ref]$null)
+			$Cmds = $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() }
+			$Cmds | Should -Contain 'Assert-CDExclusionPath'
+		}
+	}
+
+	It 'Set-CDExclusionPath refuses the same bad forms through the helper' {
+		{ Set-CDExclusionPath -Path 'C:\a|b' -Add } | Should -Throw
+		Should -Invoke Add-MpPreference -ModuleName ConfigureDefender -Times 0 -Exactly
+	}
+}
+
+# ============================================================
 Describe 'Set-CDControlledFolder' {
 	BeforeAll {
 		Mock -ModuleName ConfigureDefender Add-MpPreference {}
@@ -686,48 +741,67 @@ Describe 'Pipe session close / reuse use the inner PipeInfo' {
 }
 
 # ============================================================
-Describe 'ConvertTo-CDEscapedArg (GUI quoting helper)' {
+Describe 'Invoke-CDRequest (GUI function-call helper)' {
 	BeforeAll {
-		$Script:HelpersPath = Join-Path $Script:ModulePath 'Scripts\GUI-Helpers.ps1'
 		$Tokens = $null; $Errors = $null
-		$Ast = [System.Management.Automation.Language.Parser]::ParseFile($Script:HelpersPath, [ref]$Tokens, [ref]$Errors)
-		$Fn  = $Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'ConvertTo-CDEscapedArg' }, $true)
+		$Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Script:ModulePath 'Scripts\GUI-Helpers.ps1'), [ref]$Tokens, [ref]$Errors)
+		$Fn  = $Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-CDRequest' }, $true)
 		. ([scriptblock]::Create($Fn.Extent.Text))
-		# the four curly single quotes PowerShell also treats as quotes
-		$Script:Curly = [char]0x2018, [char]0x2019, [char]0x201A, [char]0x201B
-	}
-
-	It 'leaves an ordinary path unchanged' {
-		ConvertTo-CDEscapedArg 'C:\Program Files\App\app.exe' | Should -BeExactly 'C:\Program Files\App\app.exe'
-	}
-
-	It 'accepts an empty string' {
-		ConvertTo-CDEscapedArg '' | Should -BeExactly ''
-	}
-
-	It 'doubles the ASCII apostrophe' {
-		ConvertTo-CDEscapedArg "C:\Bob's\a.exe" | Should -BeExactly "C:\Bob''s\a.exe"
-	}
-
-	It 'doubles each of the four curly single quotes' {
-		foreach ($Q in $Script:Curly)
+		function Write-MyCatchAudit { param($Source, $ErrorRecord) $Script:Audited = $Source }
+		# stand-in for NamedPipe's Send-Request: records what a real one would put on the wire and hands the data object back
+		function Send-Request
 		{
-			ConvertTo-CDEscapedArg ("C:\Bob{0}s\a.exe" -f $Q) | Should -BeExactly ("C:\Bob{0}{0}s\a.exe" -f $Q)
+			param([Parameter(ValueFromPipeline)]$Request, $Type, $PipeInfo, $DataObject, [switch]$NoExitOnError)
+			process { $Script:Seen = @{ Request = $Request; Type = $Type; Parameters = $DataObject.Parameters }; $DataObject }
 		}
 	}
-
-	It 'refuses control characters' {
-		{ ConvertTo-CDEscapedArg "C:\a`nb" } | Should -Throw
-		{ ConvertTo-CDEscapedArg "C:\a`0b" } | Should -Throw
+	BeforeEach {
+		$Script:Seen = $null; $Script:Audited = $null
+		$Script:Srp = @{ Type = 'ScriptBlock'; PipeInfo = @{ Marker = 1 }; DataObject = @{ Parameters = $null }; NoExitOnError = $true }
 	}
 
-	It 'round-trips through the script block the server builds, including a curly-quote injection attempt' {
-		$Evil = "C:\x{0}; Get-Process; {0}y" -f $Script:Curly[1]
-		foreach ($Value in "C:\Bob's\a.exe", ("C:\Bob{0}s\a.exe" -f $Script:Curly[0]), $Evil)
-		{
-			$Cmd = "Write-Output -InputObject '{0}'" -f (ConvertTo-CDEscapedArg $Value)
-			& ([scriptblock]::Create($Cmd)) | Should -BeExactly $Value
-		}
+	It 'sends the function name as the request text and the parameters as data, with the FunctionCall type' {
+		$null = Invoke-CDRequest -SRP $Script:Srp -Function 'Set-CDExclusionPath' -Parameters @{ Path = 'C:\Apps\x.exe'; Add = $true }
+		$Script:Seen.Type | Should -BeExactly 'FunctionCall'
+		$Script:Seen.Request | Should -BeExactly 'Set-CDExclusionPath'
+		$Script:Seen.Parameters.Path | Should -BeExactly 'C:\Apps\x.exe'
+		$Script:Seen.Parameters.Add | Should -BeTrue
+	}
+
+	It 'leaves the session''s own stored Type alone' {
+		$null = Invoke-CDRequest -SRP $Script:Srp -Function 'Get-CDAllowedApplication'
+		$Script:Srp.Type | Should -BeExactly 'ScriptBlock'
+	}
+
+	It 'passes a hostile value through as data, never into the request text' {
+		$Evil = "x'; Get-Process; '" + [char]0x2019 + '$(calc)'
+		$null = Invoke-CDRequest -SRP $Script:Srp -Function 'Set-CDExclusionProcess' -Parameters @{ Process = $Evil; Add = $true }
+		$Script:Seen.Request | Should -BeExactly 'Set-CDExclusionProcess'
+		$Script:Seen.Parameters.Process | Should -BeExactly $Evil
+	}
+
+	It 'refuses a function name that is not a plain name, before anything is sent' {
+		{ Invoke-CDRequest -SRP $Script:Srp -Function 'Get-Process; calc' } | Should -Throw
+		{ Invoke-CDRequest -SRP $Script:Srp -Function '& calc' } | Should -Throw
+		$Script:Seen | Should -BeNullOrEmpty
+	}
+
+	It 'works when the previous response object is a PSCustomObject with no Parameters member (the second and later requests)' {
+		$Script:Srp.DataObject = [PSCustomObject]@{ Error = $null; Result = $null }
+		{ $null = Invoke-CDRequest -SRP $Script:Srp -Function 'Get-CDAllowedApplication' -Parameters @{ CheckMissing = $true } } | Should -Not -Throw
+		$Script:Seen.Parameters.CheckMissing | Should -BeTrue
+	}
+
+	It 'works when the previous response object is an ordered dictionary, as NamedPipe returns it' {
+		$Script:Srp.DataObject = [ordered]@{ Error = $null; Result = $null }
+		$null = Invoke-CDRequest -SRP $Script:Srp -Function 'Get-CDAllowedApplication'
+		$Script:Seen.Request | Should -BeExactly 'Get-CDAllowedApplication'
+	}
+
+	It 'returns the response object for the caller to read .Error and .Result from' {
+		$R = Invoke-CDRequest -SRP $Script:Srp -Function 'Get-CDAllowedApplication'
+		$R | Should -Not -BeNullOrEmpty
+		$R.ContainsKey('Parameters') | Should -BeTrue
 	}
 }
 
@@ -942,7 +1016,7 @@ Describe 'GUI scripts - regression guards' {
 		foreach ($Name in 'GUI-Tab-CFA.ps1')
 		{
 			$Text  = Get-Content -LiteralPath (Join-Path $Script:GuiDir $Name) -Raw
-			$Pairs = [regex]::Matches($Text, '\$Esc(Old|New)\x27 -(Add|Remove)')
+			$Pairs = [regex]::Matches($Text, 'Path = \[string\]\$(Old|New)Path; (Add|Remove) = \$true')
 			$Pairs.Count | Should -BeGreaterThan 0
 			# every edit handler must read "add NEW, then remove OLD", repeated once per handler
 			$Seq = ($Pairs | ForEach-Object { $_.Groups[1].Value + $_.Groups[2].Value }) -join ' '
@@ -1296,10 +1370,12 @@ Describe 'Invoke-SacLoggingOff reports whether the disable really worked' {
 		$Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Script:ModulePath 'Scripts\GUI-Tab-ThreatEvents.ps1'), [ref]$Tokens, [ref]$Errors)
 		$Fn  = $Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-SacLoggingOff' }, $true)
 		. ([scriptblock]::Create($Fn.Extent.Text))
-		function Get-CDSRP { @{ DataObject = $null } }
+		function Get-CDSRP { @{ Type = 'ScriptBlock'; PipeInfo = @{}; DataObject = @{ Parameters = $null } } }
 		# the module's catch-audit function lives in the module; the extracted function needs a stand-in here
 		function Write-MyCatchAudit { param($Source, $ErrorRecord) $Script:Audited = $Source }
-		function Send-Request { param([Parameter(ValueFromPipeline)]$In, $DataObject) process { if ($Script:FakeThrow) { throw $Script:FakeThrow }; [PSCustomObject]@{ Error = $Script:FakeError; Result = $null } } }
+		function Send-Request { param([Parameter(ValueFromPipeline)]$In, $Type, $PipeInfo, $DataObject, [switch]$NoExitOnError) process { if ($Script:FakeThrow) { throw $Script:FakeThrow }; [PSCustomObject]@{ Error = $Script:FakeError; Result = $null } } }
+		$HelpersAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Script:ModulePath 'Scripts\GUI-Helpers.ps1'), [ref]$null, [ref]$null)
+		. ([scriptblock]::Create($HelpersAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-CDRequest' }, $true).Extent.Text))
 	}
 	BeforeEach { $Script:FakeError = ''; $Script:FakeThrow = $null; $Script:Audited = $null }
 
@@ -1712,9 +1788,9 @@ Describe 'GUI: ASR tab, Allowed Applications list and filters' {
 		$Script:CfaText = Get-Content -LiteralPath (Join-Path $Script:GuiDir 'GUI-Tab-CFA.ps1') -Raw
 	}
 
-	It 'the ASR action handler skips the placeholder row and quotes the GUID through the shared helper' {
+	It 'the ASR action handler skips the placeholder row and sends the GUID as data in a function-call request' {
 		$Script:AsrText | Should -Match "Where-Object \{ \`$_\.Tag -ne '\`$placeholder' \}"
-		$Script:AsrText | Should -Match 'ConvertTo-CDEscapedArg \(\[string\]\$GUID\)'
+		$Script:AsrText | Should -Match "Invoke-CDRequest -SRP \`$SRP -Function 'Set-CDASRRule' -Parameters @\{ GUID = \[string\]\`$GUID; Action = \[string\]\`$Action \}"
 	}
 
 	It 'the Allowed Applications view reads a cached existence map instead of testing paths on every filter keystroke' {
@@ -1837,8 +1913,8 @@ Describe 'Exclusions tab: one table, one set of functions' {
 		# the table, plus the functions that work on it and the validators / quoting helper they call
 		$Assign = $Script:HAst.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$script:ExclTypes' }, $true)
 		. ([scriptblock]::Create($Assign.Extent.Text))
-		foreach ($Name in 'ConvertTo-CDEscapedArg', 'Test-CDExclusionPath', 'Test-CDExclusionProcess', 'Test-CDExclusionExtension', 'Test-CDIPAddress',
-			'Get-ExclCommand', 'Get-ExclFiltered', 'Get-ExclValidation', 'Show-ExclDialog')
+		foreach ($Name in 'Test-CDExclusionPath', 'Test-CDExclusionProcess', 'Test-CDExclusionExtension', 'Test-CDIPAddress',
+			'Get-ExclRequest', 'Get-ExclFiltered', 'Get-ExclValidation', 'Show-ExclDialog')
 		{
 			$Fn = $Script:HAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $Name }, $true)
 			. ([scriptblock]::Create($Fn.Extent.Text))
@@ -1877,34 +1953,60 @@ Describe 'Exclusions tab: one table, one set of functions' {
 		}
 	}
 
-	Context 'Get-ExclCommand' {
-		It 'builds the command for each category and verb' {
-			Get-ExclCommand -Category Path -Value 'C:\a\b' -Verb Add        | Should -BeExactly "Set-CDExclusionPath -Path 'C:\a\b' -Add"
-			Get-ExclCommand -Category ASR  -Value 'C:\a\b' -Verb Remove     | Should -BeExactly "Set-CDASRExclusion -Path 'C:\a\b' -Remove"
-			Get-ExclCommand -Category Ext  -Value '.tmp'   -Verb Add        | Should -BeExactly "Set-CDExclusionExtension -Extension '.tmp' -Add"
-			Get-ExclCommand -Category Proc -Value 'app.exe' -Verb Remove    | Should -BeExactly "Set-CDExclusionProcess -Process 'app.exe' -Remove"
-			Get-ExclCommand -Category IP   -Value '10.0.0.0/8' -Verb Add    | Should -BeExactly "Set-CDExclusionIpAddress -IpAddress '10.0.0.0/8' -Add"
+	Context 'Get-ExclRequest' {
+		BeforeAll { function Write-MyCatchAudit { param($Source, $ErrorRecord) $null = $Source } }
+
+		It 'builds the function-call request for each category and verb' {
+			$R = Get-ExclRequest -Category Path -Value 'C:\a\b' -Verb Add
+			$R.Function | Should -BeExactly 'Set-CDExclusionPath'
+			$R.Parameters.Path | Should -BeExactly 'C:\a\b'
+			$R.Parameters.Add | Should -BeTrue
+			$R.Parameters.ContainsKey('Remove') | Should -BeFalse
+			$R = Get-ExclRequest -Category ASR -Value 'C:\a\b' -Verb Remove
+			$R.Function | Should -BeExactly 'Set-CDASRExclusion'
+			$R.Parameters.Path | Should -BeExactly 'C:\a\b'
+			$R.Parameters.Remove | Should -BeTrue
+			$R = Get-ExclRequest -Category Ext -Value '.tmp' -Verb Add
+			$R.Function | Should -BeExactly 'Set-CDExclusionExtension'
+			$R.Parameters.Extension | Should -BeExactly '.tmp'
+			$R = Get-ExclRequest -Category Proc -Value 'app.exe' -Verb Remove
+			$R.Function | Should -BeExactly 'Set-CDExclusionProcess'
+			$R.Parameters.Process | Should -BeExactly 'app.exe'
+			$R = Get-ExclRequest -Category IP -Value '10.0.0.0/8' -Verb Add
+			$R.Function | Should -BeExactly 'Set-CDExclusionIpAddress'
+			$R.Parameters.IpAddress | Should -BeExactly '10.0.0.0/8'
 		}
 
 		It 'refuses an unknown category and an unknown verb' {
-			{ Get-ExclCommand -Category Nope -Value 'x' -Verb Add } | Should -Throw
-			{ Get-ExclCommand -Category Path -Value 'x' -Verb Delete } | Should -Throw
+			{ Get-ExclRequest -Category Nope -Value 'x' -Verb Add } | Should -Throw
+			{ Get-ExclRequest -Category Path -Value 'x' -Verb Delete } | Should -Throw
 		}
 
 		It 'refuses a value with a control character' {
-			{ Get-ExclCommand -Category Path -Value "C:\a`nb" -Verb Add } | Should -Throw
+			{ Get-ExclRequest -Category Path -Value "C:\a`nb" -Verb Add } | Should -Throw
 		}
 
-		It 'survives the parse the server does, for apostrophes, curly quotes and an injection attempt' {
-			# a stand-in for the Set-CD* functions that hands back the value it was given
-			function Show-Parsed { param($Path, $Process, $Extension, $IpAddress, [switch]$Add, [switch]$Remove) @($Path, $Process, $Extension, $IpAddress | Where-Object { $null -ne $_ })[0] }
+		It 'carries apostrophes, curly quotes and an injection attempt as plain data, never as text to parse' {
 			$Curly = [string][char]0x2019
 			foreach ($Cat in 'Path', 'ASR', 'Proc', 'Ext', 'IP')
 			{
 				foreach ($Value in "C:\Bob's\a.exe", "C:\Bob${Curly}s\a.exe", "x${Curly}; Get-Process; ${Curly}y")
 				{
-					$Cmd = (Get-ExclCommand -Category $Cat -Value $Value -Verb Add) -replace '^Set-CD\w+', 'Show-Parsed'
-					& ([scriptblock]::Create($Cmd)) | Should -BeExactly $Value
+					$R = Get-ExclRequest -Category $Cat -Value $Value -Verb Add
+					$R.Parameters[$script:ExclTypes[$Cat].Param] | Should -BeExactly $Value
+					$R.Function | Should -Match '^Set-CD[A-Za-z]+$'
+				}
+			}
+		}
+
+		It 'names, for every category, a setter whose parameter set takes exactly those parameters' {
+			$Exp = (Get-Module ConfigureDefender).ExportedFunctions
+			foreach ($Cat in $script:ExclTypes.Keys)
+			{
+				foreach ($Verb in 'Add', 'Remove')
+				{
+					$R = Get-ExclRequest -Category $Cat -Value 'x' -Verb $Verb
+					foreach ($Key in $R.Parameters.Keys) { $Exp[$R.Function].Parameters.ContainsKey($Key) | Should -BeTrue }
 				}
 			}
 		}
@@ -2208,16 +2310,15 @@ Describe '0.6: Rm Missing lists the entries and asks before removing anything' {
 
 	It 'the handler shows a Yes / No box, default No, BEFORE it sends any removal' {
 		$Box  = $Script:Handler.IndexOf('MessageBox]::Show')
-		$Send = $Script:Handler.IndexOf('Send-Request')
+		$Send = $Script:Handler.IndexOf('Invoke-CDRequest')
 		$Box  | Should -BeGreaterThan -1
 		$Send | Should -BeGreaterThan $Box
 		$Script:Handler | Should -Match "'YesNo'"
 		$Script:Handler | Should -Match "'Button2'"
 	}
 
-	It 'the handler removes the confirmed entries one by one with the quoting helper' {
-		$Script:Handler | Should -Match "Set-CDAllowedApplication -Path '\`$Escaped' -Remove"
-		$Script:Handler | Should -Match 'ConvertTo-CDEscapedArg'
+	It 'the handler removes the confirmed entries one by one, each path sent as data' {
+		$Script:Handler | Should -Match "-Function 'Set-CDAllowedApplication' -Parameters @\{ Path = \[string\]\`$A; Remove = \`$true \}"
 	}
 
 	It 'the prompt lists every entry up to the cap, then says how many more' {
@@ -2344,8 +2445,8 @@ Describe '0.6: broad exclusion paths' {
 		($Wrong -join ' | ') | Should -BeExactly ''
 	}
 
-	It 'Set-CDExclusionPath still adds a broad path, warns, and the event says BROAD' {
-		Set-CDExclusionPath -Path 'C:\' -Add -WarningVariable Warn -WarningAction SilentlyContinue
+	It 'Set-CDExclusionPath adds a broad path only with -AllowBroad, then warns and the event says BROAD' {
+		Set-CDExclusionPath -Path 'C:\' -Add -AllowBroad -WarningVariable Warn -WarningAction SilentlyContinue
 		Should -Invoke -ModuleName ConfigureDefender Add-MpPreference -Times 1 -Exactly
 		@($Warn).Count | Should -BeGreaterThan 0
 		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 1 -Exactly -ParameterFilter { $EventId -eq 4002 -and $Message -like '*BROAD*' }
@@ -2357,8 +2458,8 @@ Describe '0.6: broad exclusion paths' {
 		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 0 -Exactly -ParameterFilter { $Message -like '*BROAD*' }
 	}
 
-	It 'Set-CDASRExclusion flags a broad path the same way' {
-		Set-CDASRExclusion -Path 'D:\' -Add -WarningAction SilentlyContinue
+	It 'Set-CDASRExclusion flags a broad path the same way (with -AllowBroad)' {
+		Set-CDASRExclusion -Path 'D:\' -Add -AllowBroad -WarningAction SilentlyContinue
 		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 1 -Exactly -ParameterFilter { $EventId -eq 4002 -and $Message -like '*BROAD*' }
 	}
 
@@ -2382,6 +2483,139 @@ Describe '0.6: broad exclusion paths' {
 	}
 }
 
+Describe '0.6 / CD-03: a broad exclusion is refused unless -AllowBroad, and the list of what is broad' {
+	BeforeAll {
+		$Script:Mod = Get-Module ConfigureDefender
+		$Script:Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Script:ModulePath 'Scripts\GUI-Helpers.ps1'), [ref]$null, [ref]$null)
+	}
+	BeforeEach {
+		Mock -ModuleName ConfigureDefender Write-CDAuditEvent {}
+		Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
+		Mock -ModuleName ConfigureDefender Add-MpPreference {}
+		Mock -ModuleName ConfigureDefender Remove-MpPreference {}
+	}
+
+	It 'Test-CDBroadExclusionPath calls <Value> broad (Path)' -ForEach @(
+		@{ Value = 'D:\Users' }, @{ Value = 'D:\Windows' }, @{ Value = 'E:\Windows\System32' }, @{ Value = 'F:\Program Files' }, @{ Value = 'F:\Program Files (x86)\' }, @{ Value = 'D:\ProgramData' }
+		@{ Value = '\\server\share' }, @{ Value = '\\server\share\' }, @{ Value = '\\server' }, @{ Value = '\\server\share\*' }
+		@{ Value = '*.exe' }, @{ Value = 'C:\*\*.exe' }, @{ Value = 'C:\**' }, @{ Value = 'D:\*.dll' }, @{ Value = 'C:\Windows\*.dll' }, @{ Value = '\\*\share\x' }
+		@{ Value = '\\?\C:\' }, @{ Value = '\\?\C:' }, @{ Value = '\\?\Volume{12345678-1234-1234-1234-123456789abc}\' }, @{ Value = '\\?\UNC\server\share' }, @{ Value = '\\.\D:\' }
+		@{ Value = 'C:/' }, @{ Value = 'C:\Temp\..' }, @{ Value = 'C:\Data\..\Windows' }, @{ Value = 'c:\USERS' }
+	) {
+		& $Script:Mod { param($p) Test-CDBroadExclusionPath -Path $p } $Value | Should -BeTrue
+	}
+
+	It 'Test-CDBroadExclusionPath calls <Value> NOT broad (Path)' -ForEach @(
+		@{ Value = 'C:\Windows\Temp' }, @{ Value = 'C:\Users\Name\Downloads' }, @{ Value = 'D:\Users\Name\Documents' }, @{ Value = 'C:\Program Files\MyApp' }
+		@{ Value = 'C:\Temp\*.tmp' }, @{ Value = 'C:\Data\tools\*' }, @{ Value = '\\server\share\folder' }, @{ Value = '\\server\share\folder\*' }, @{ Value = 'C:\Temp\*\x.log' }
+		@{ Value = 'D:\Data' }, @{ Value = '\\?\C:\Temp\x' }, @{ Value = 'app.exe' }
+	) {
+		& $Script:Mod { param($p) Test-CDBroadExclusionPath -Path $p } $Value | Should -BeFalse
+	}
+
+	It 'Test-CDBroadExclusionPath: extension <Value> is <Expect>' -ForEach @(
+		@{ Value = 'exe'; Expect = $true }, @{ Value = '.exe'; Expect = $true }, @{ Value = '*.EXE'; Expect = $true }, @{ Value = '.ps1'; Expect = $true }, @{ Value = 'dll'; Expect = $true }
+		@{ Value = 'sys'; Expect = $true }, @{ Value = 'scr'; Expect = $true }, @{ Value = 'com'; Expect = $true }, @{ Value = 'bat'; Expect = $true }, @{ Value = 'cmd'; Expect = $true }
+		@{ Value = 'psm1'; Expect = $true }, @{ Value = 'vbs'; Expect = $true }, @{ Value = 'vbe'; Expect = $true }, @{ Value = 'js'; Expect = $true }, @{ Value = 'jse'; Expect = $true }
+		@{ Value = 'wsf'; Expect = $true }, @{ Value = 'msi'; Expect = $true }, @{ Value = 'msp'; Expect = $true }, @{ Value = 'lnk'; Expect = $true }, @{ Value = 'hta'; Expect = $true }
+		@{ Value = 'cpl'; Expect = $true }, @{ Value = 'jar'; Expect = $true }, @{ Value = '*'; Expect = $true }, @{ Value = '.*'; Expect = $true }
+		@{ Value = 'txt'; Expect = $false }, @{ Value = '.log'; Expect = $false }, @{ Value = 'tmp'; Expect = $false }, @{ Value = 'iso'; Expect = $false }
+	) {
+		& $Script:Mod { param($p) Test-CDBroadExclusionPath -Path $p -Kind Extension } $Value | Should -Be $Expect
+	}
+
+	It 'Test-CDBroadExclusionPath: process <Value> is <Expect>' -ForEach @(
+		@{ Value = 'powershell.exe'; Expect = $true }, @{ Value = 'pwsh.exe'; Expect = $true }, @{ Value = 'cmd.exe'; Expect = $true }, @{ Value = 'wscript.exe'; Expect = $true }
+		@{ Value = 'cscript.exe'; Expect = $true }, @{ Value = 'mshta.exe'; Expect = $true }, @{ Value = 'rundll32.exe'; Expect = $true }, @{ Value = 'regsvr32.exe'; Expect = $true }
+		@{ Value = 'msiexec.exe'; Expect = $true }, @{ Value = 'python.exe'; Expect = $true }, @{ Value = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'; Expect = $true }
+		@{ Value = 'D:\tools\Python.EXE'; Expect = $true }, @{ Value = '\\nas\share\cmd.exe'; Expect = $true }, @{ Value = '*'; Expect = $true }
+		@{ Value = 'myapp.exe'; Expect = $false }, @{ Value = 'C:\Program Files\MyApp\myapp.exe'; Expect = $false }, @{ Value = 'git.exe'; Expect = $false }
+	) {
+		& $Script:Mod { param($p) Test-CDBroadExclusionPath -Path $p -Kind Process } $Value | Should -Be $Expect
+	}
+
+	It '<Fn> refuses a broad entry on Add without -AllowBroad: no Defender call, no event, no fault audit, and names the switch' -ForEach @(
+		@{ Fn = 'Set-CDExclusionPath';      Param = 'Path';      Value = 'C:\' }
+		@{ Fn = 'Set-CDExclusionPath';      Param = 'Path';      Value = '*.exe' }
+		@{ Fn = 'Set-CDExclusionPath';      Param = 'Path';      Value = 'D:\Users' }
+		@{ Fn = 'Set-CDExclusionPath';      Param = 'Path';      Value = '\\server\share' }
+		@{ Fn = 'Set-CDASRExclusion';       Param = 'Path';      Value = 'C:\Windows' }
+		@{ Fn = 'Set-CDASRExclusion';       Param = 'Path';      Value = 'C:\*\*.exe' }
+		@{ Fn = 'Set-CDExclusionExtension'; Param = 'Extension'; Value = '.exe' }
+		@{ Fn = 'Set-CDExclusionExtension'; Param = 'Extension'; Value = 'ps1' }
+		@{ Fn = 'Set-CDExclusionProcess';   Param = 'Process';   Value = 'powershell.exe' }
+		@{ Fn = 'Set-CDExclusionProcess';   Param = 'Process';   Value = 'C:\Python\python.exe' }
+	) {
+		$Args1 = @{ $Param = $Value; Add = $true }
+		{ & $Fn @Args1 } | Should -Throw '*-AllowBroad*'
+		Should -Invoke -ModuleName ConfigureDefender Add-MpPreference -Times 0 -Exactly
+		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 0 -Exactly
+		Should -Invoke -ModuleName ConfigureDefender Write-MyCatchAudit -Times 0 -Exactly
+	}
+
+	It '<Fn> adds the same broad entry with -AllowBroad, warns, and the event says BROAD' -ForEach @(
+		@{ Fn = 'Set-CDExclusionPath';      Param = 'Path';      Value = 'D:\Users' }
+		@{ Fn = 'Set-CDASRExclusion';       Param = 'Path';      Value = 'C:\*\*.exe' }
+		@{ Fn = 'Set-CDExclusionExtension'; Param = 'Extension'; Value = '.exe' }
+		@{ Fn = 'Set-CDExclusionProcess';   Param = 'Process';   Value = 'powershell.exe' }
+	) {
+		$Args1 = @{ $Param = $Value; Add = $true; AllowBroad = $true }
+		& $Fn @Args1 -WarningVariable Warn -WarningAction SilentlyContinue
+		Should -Invoke -ModuleName ConfigureDefender Add-MpPreference -Times 1 -Exactly
+		@($Warn).Count | Should -BeGreaterThan 0
+		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 1 -Exactly -ParameterFilter { $EventId -eq 4002 -and $Message -like '*BROAD*' }
+	}
+
+	It '<Fn> accepts an ordinary entry without -AllowBroad' -ForEach @(
+		@{ Fn = 'Set-CDExclusionPath';      Param = 'Path';      Value = 'C:\Temp\*.tmp' }
+		@{ Fn = 'Set-CDASRExclusion';       Param = 'Path';      Value = 'C:\MyApp\' }
+		@{ Fn = 'Set-CDExclusionExtension'; Param = 'Extension'; Value = '.log' }
+		@{ Fn = 'Set-CDExclusionProcess';   Param = 'Process';   Value = 'myapp.exe' }
+	) {
+		$Args1 = @{ $Param = $Value; Add = $true }
+		& $Fn @Args1
+		Should -Invoke -ModuleName ConfigureDefender Add-MpPreference -Times 1 -Exactly
+		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 1 -Exactly -ParameterFilter { $Message -notlike '*BROAD*' }
+	}
+
+	It '<Fn> Remove of a broad entry is never blocked' -ForEach @(
+		@{ Fn = 'Set-CDExclusionPath';      Param = 'Path';      Value = 'C:\' }
+		@{ Fn = 'Set-CDASRExclusion';       Param = 'Path';      Value = 'C:\Windows' }
+		@{ Fn = 'Set-CDExclusionExtension'; Param = 'Extension'; Value = '.exe' }
+		@{ Fn = 'Set-CDExclusionProcess';   Param = 'Process';   Value = 'cmd.exe' }
+	) {
+		$Args1 = @{ $Param = $Value; Remove = $true }
+		{ & $Fn @Args1 } | Should -Not -Throw
+		Should -Invoke -ModuleName ConfigureDefender Remove-MpPreference -Times 1 -Exactly
+	}
+
+	It 'the GUI request carries AllowBroad only for a confirmed broad Add, never for Remove or an ordinary value' {
+		$Def = $Script:Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Test-CDBroadExclusionPath', 'Get-ExclRequest' }, $true)
+		foreach ($D in $Def) { . ([scriptblock]::Create($D.Extent.Text)) }
+		$Assign = $Script:Ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$script:ExclTypes' }, $true)
+		. ([scriptblock]::Create($Assign.Extent.Text))
+		function Write-MyCatchAudit { param($Source, $ErrorRecord) }
+		(Get-ExclRequest -Category Path -Value 'C:\' -Verb Add -AllowBroad).Parameters.ContainsKey('AllowBroad') | Should -BeTrue
+		(Get-ExclRequest -Category ASR -Value 'D:\Users' -Verb Add -AllowBroad).Parameters.ContainsKey('AllowBroad') | Should -BeTrue
+		(Get-ExclRequest -Category Ext -Value '.exe' -Verb Add -AllowBroad).Parameters.ContainsKey('AllowBroad') | Should -BeTrue
+		(Get-ExclRequest -Category Proc -Value 'cmd.exe' -Verb Add -AllowBroad).Parameters.ContainsKey('AllowBroad') | Should -BeTrue
+		(Get-ExclRequest -Category Path -Value 'C:\' -Verb Add).Parameters.ContainsKey('AllowBroad') | Should -BeFalse
+		(Get-ExclRequest -Category Path -Value 'C:\' -Verb Remove -AllowBroad).Parameters.ContainsKey('AllowBroad') | Should -BeFalse
+		(Get-ExclRequest -Category Path -Value 'C:\Data' -Verb Add -AllowBroad).Parameters.ContainsKey('AllowBroad') | Should -BeFalse
+		(Get-ExclRequest -Category IP -Value '10.0.0.1' -Verb Add -AllowBroad).Parameters.ContainsKey('AllowBroad') | Should -BeFalse
+	}
+
+	It 'the Exclusions tab asks first (Confirm-ExclValue returns before any request) and then sends -AllowBroad on Add and on the Add half of Edit' {
+		$Text = Get-Content -LiteralPath (Join-Path $Script:ModulePath 'Scripts\GUI-Tab-Exclusions.ps1') -Raw
+		([regex]::Matches($Text, "Get-ExclRequest \`$Cat \`$(Val|NewVal) 'Add' -AllowBroad")).Count | Should -Be 2
+		([regex]::Matches($Text, "if \(-not \(Confirm-ExclValue")).Count | Should -Be 2
+		$Def = $Script:Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Confirm-ExclValue' }, $true)
+		$Def.Extent.Text | Should -Match "'Extension', 'Process'"
+		$Def.Extent.Text | Should -Match "'Button2'"
+	}
+}
+
+# ============================================================
 # ============================================================
 Describe '0.6: Set-CDCIVerbose registers its watchdog before it switches the channel on' {
 	BeforeEach {
@@ -2576,23 +2810,315 @@ Describe '0.6: an allowed application must be one existing executable file (Add 
 		It 'Add and Edit validate before sending and send -Force only after that check' {
 			$Script:CfaText | Should -Not -Match 'Test-CDExclusionPath \$A\b'
 			([regex]::Matches($Script:CfaText, 'Confirm-AllowedAppPath')).Count | Should -Be 2
-			$Script:CfaText.IndexOf('Confirm-AllowedAppPath $A') | Should -BeLessThan $Script:CfaText.IndexOf("-Path '`$Escaped' -Add -Force")
-			$Script:CfaText.IndexOf('Confirm-AllowedAppPath $NewPath') | Should -BeLessThan $Script:CfaText.IndexOf("-Path '`$EscNew' -Add -Force")
+			$Script:CfaText.IndexOf('Confirm-AllowedAppPath $A') | Should -BeLessThan $Script:CfaText.IndexOf('Path = [string]$A; Add = $true; Force = $true')
+			$Script:CfaText.IndexOf('Confirm-AllowedAppPath $NewPath') | Should -BeLessThan $Script:CfaText.IndexOf('Path = [string]$NewPath; Add = $true; Force = $true')
 		}
 
 		It 'the Events tab allowed-app add validates first too' {
 			$Script:TevText.IndexOf('Confirm-AllowedAppPath $ProcName') | Should -BeGreaterThan -1
-			$Script:TevText.IndexOf('Confirm-AllowedAppPath $ProcName') | Should -BeLessThan $Script:TevText.IndexOf("Set-CDAllowedApplication -Path '`$Escaped' -Add -Force")
+			$Script:TevText.IndexOf('Confirm-AllowedAppPath $ProcName') | Should -BeLessThan $Script:TevText.IndexOf('Path = [string]$ProcName; Add = $true; Force = $true')
 		}
 
 		It 'Remove handlers still send plain -Remove with no validation' {
-			$Script:CfaText | Should -Match "Set-CDAllowedApplication -Path '\`$Escaped' -Remove"
+			$Script:CfaText | Should -Match "-Function 'Set-CDAllowedApplication' -Parameters @\{ Path = \[string\]\`$A; Remove = \`$true \}"
 			$Script:CfaText | Should -Not -Match 'Confirm-AllowedAppPath[^\r\n]*-Remove'
 		}
 	}
 }
 # ============================================================
+Describe '0.6 / NamedPipe 0.20: RequestPolicy.psd1 and function-call requests' {
+	BeforeAll {
+		$Script:SourcePolicyPath = Join-Path $Script:ModulePath 'RequestPolicy.psd1'
+		# Read a plain-file copy: a OneDrive checkout makes the source a cloud-file link, which NamedPipe refuses by design.
+		$Script:PolicyPath = Join-Path $TestDrive 'RequestPolicy.psd1'
+		[System.IO.File]::WriteAllBytes($Script:PolicyPath, [System.IO.File]::ReadAllBytes($Script:SourcePolicyPath))
+		$Script:Policy     = Import-PowerShellDataFile -LiteralPath $Script:PolicyPath
+		$Script:GuiDir     = Join-Path $Script:ModulePath 'Scripts'
+		$Script:Exported   = (Get-Module ConfigureDefender).ExportedFunctions
+		# every function a GUI request names: the literal -Function values of Invoke-CDRequest calls, plus the exclusion table's getters and setters
+		$Script:Calls = [System.Collections.Generic.List[object]]::new()
+		$Script:SendRequestSites = [System.Collections.Generic.List[string]]::new()
+		foreach ($File in Get-ChildItem -LiteralPath $Script:GuiDir -Filter *.ps1)
+		{
+			$Ast = [System.Management.Automation.Language.Parser]::ParseFile($File.FullName, [ref]$null, [ref]$null)
+			foreach ($Cmd in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))
+			{
+				$Name = $Cmd.GetCommandName()
+				if ($Name -eq 'Send-Request')
+				{
+					$Owner = $Cmd.Parent; while ($Owner -and $Owner -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $Owner = $Owner.Parent }
+					$Script:SendRequestSites.Add(('{0}:{1}' -f $File.Name, $(if ($Owner) { $Owner.Name } else { '(script level)' })))
+				}
+				if ($Name -ne 'Invoke-CDRequest') { continue }
+				$Elems = $Cmd.CommandElements
+				$FnValue = $null; $Keys = $null
+				for ($i = 1; $i -lt $Elems.Count; $i++)
+				{
+					if ($Elems[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $i + 1 -lt $Elems.Count)
+					{
+						if ($Elems[$i].ParameterName -eq 'Function') { $FnValue = $Elems[$i + 1] }
+						if ($Elems[$i].ParameterName -eq 'Parameters' -and $Elems[$i + 1] -is [System.Management.Automation.Language.HashtableAst])
+						{ $Keys = @($Elems[$i + 1].KeyValuePairs | ForEach-Object { $_.Item1.Value }) }
+					}
+				}
+				$Script:Calls.Add([PSCustomObject]@{ File = $File.Name; Literal = ($FnValue -is [System.Management.Automation.Language.StringConstantExpressionAst]); Function = $(if ($FnValue -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $FnValue.Value } else { $null }); Keys = $Keys; Text = $Cmd.Extent.Text })
+			}
+		}
+		$HAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Script:GuiDir 'GUI-Helpers.ps1'), [ref]$null, [ref]$null)
+		$Assign = $HAst.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$script:ExclTypes' }, $true)
+		. ([scriptblock]::Create($Assign.Extent.Text))
+		$Script:Used = @($Script:Calls | Where-Object { $_.Literal } | ForEach-Object { $_.Function }) + @($script:ExclTypes.Values | ForEach-Object { $_.Get; $_.Set }) | Sort-Object -Unique
+	}
+
+	It 'the policy file content is plain data NamedPipe accepts, in Enforce mode, with no script-text commands' {
+		[System.IO.File]::ReadAllBytes($Script:PolicyPath) | Should -Be ([System.IO.File]::ReadAllBytes($Script:SourcePolicyPath))
+		(Get-Item -LiteralPath $Script:PolicyPath).Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint) | Should -BeFalse
+		$R = & (Get-Module NamedPipe) { param($p) Read-PipeRequestPolicyFile -Path $p } $Script:PolicyPath
+		$R.Exists | Should -BeTrue
+		$R.Valid | Should -BeTrue
+		$R.Error | Should -BeNullOrEmpty
+		@($R.Ignored).Count | Should -Be 0
+		$R.Policy.Mode | Should -BeExactly 'Enforce'
+		@($R.Policy.AllowedCommands).Count | Should -Be 0
+		$R.Policy.RequireFunctionCalls | Should -BeTrue
+		$R.Policy.AllowComputedArguments | Should -BeFalse
+		$Script:Policy.Keys | Where-Object { $_ -notin 'SchemaVersion', 'Mode', 'AllowedFunctions', 'AllowedCommands', 'RequireFunctionCalls', 'AllowComputedArguments' } | Should -BeNullOrEmpty
+	}
+
+	It 'lists only functions the module really exports, each once' {
+		$Names = @($Script:Policy.AllowedFunctions)
+		$Names.Count | Should -BeGreaterThan 0
+		($Names | Sort-Object -Unique).Count | Should -Be $Names.Count
+		foreach ($N in $Names) { ($N + ' exported = ' + $Script:Exported.ContainsKey($N)) | Should -BeExactly ($N + ' exported = True') }
+	}
+
+	It 'lists exactly the functions the GUI requests name: nothing missing, nothing spare' {
+		$Listed = @($Script:Policy.AllowedFunctions | Sort-Object -Unique)
+		(@($Script:Used | Where-Object { $_ -notin $Listed }) -join ',') | Should -BeExactly ''
+		(@($Listed | Where-Object { $_ -notin $Script:Used }) -join ',') | Should -BeExactly ''
+	}
+
+	It 'lists no function on NamedPipe''s never-allow list' {
+		$Never = 'invoke-expression', 'iex', 'add-type', 'invoke-command', 'icm', 'start-job', 'start-threadjob', 'import-module', 'ipmo', 'powershell', 'pwsh', 'cmd'
+		@($Script:Policy.AllowedFunctions | Where-Object { $Never -contains $_.ToLowerInvariant() }).Count | Should -Be 0
+	}
+
+	It 'no elevated request is script text: Send-Request is called in exactly one place, the helper' {
+		@($Script:SendRequestSites) | Should -Be @('GUI-Helpers.ps1:Invoke-CDRequest')
+		$Helper = Get-Content -LiteralPath (Join-Path $Script:GuiDir 'GUI-Helpers.ps1') -Raw
+		$Helper | Should -Match "\`$Call\['Type'\] = 'FunctionCall'"
+	}
+
+	It 'every request names its function as a literal or takes it from the exclusion table, never from text' {
+		@($Script:Calls).Count | Should -BeGreaterThan 10
+		foreach ($C in $Script:Calls)
+		{
+			if (-not $C.Literal) { $C.Text | Should -Match '-Function \$script:ExclTypes\[\$Cat\]\.Get|@Req$' }
+		}
+	}
+
+	It 'every literal request passes only parameters the function declares' {
+		foreach ($C in @($Script:Calls | Where-Object { $_.Literal }))
+		{
+			$Fn = $Script:Exported[$C.Function]
+			$Fn | Should -Not -BeNullOrEmpty
+			foreach ($K in @($C.Keys | Where-Object { $_ })) { ('{0} takes {1} = {2}' -f $C.Function, $K, $Fn.Parameters.ContainsKey($K)) | Should -BeExactly ('{0} takes {1} = True' -f $C.Function, $K) }
+		}
+	}
+
+	It 'the exclusion table''s functions all exist and are listed' {
+		foreach ($T in $script:ExclTypes.Values)
+		{
+			$Script:Policy.AllowedFunctions | Should -Contain $T.Get
+			$Script:Policy.AllowedFunctions | Should -Contain $T.Set
+		}
+	}
+}
+
+# ============================================================
+Describe '0.6 / NamedPipe 0.20: each listed function refuses bad parameters before it touches Defender' {
+	BeforeEach {
+		Mock -ModuleName ConfigureDefender Add-MpPreference {}
+		Mock -ModuleName ConfigureDefender Remove-MpPreference {}
+		Mock -ModuleName ConfigureDefender Set-MpPreference {}
+		Mock -ModuleName ConfigureDefender Write-CDAuditEvent {}
+		Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
+		Mock -ModuleName ConfigureDefender Register-ScheduledTask {}
+		Mock -ModuleName ConfigureDefender Get-WinEvent {}
+	}
+
+	It 'text parameters refuse a control character, an empty value and an over-long value' {
+		$Cases = @(
+			@{ Fn = 'Set-CDAllowedApplication'; Param = 'Path'; Extra = @{ Remove = $true }; Max = 32767 }
+			@{ Fn = 'Set-CDASRExclusion'; Param = 'Path'; Extra = @{ Add = $true }; Max = 32767 }
+			@{ Fn = 'Set-CDControlledFolder'; Param = 'Folder'; Extra = @{ Add = $true }; Max = 32767 }
+			@{ Fn = 'Set-CDExclusionPath'; Param = 'Path'; Extra = @{ Remove = $true }; Max = 32767 }
+			@{ Fn = 'Set-CDExclusionExtension'; Param = 'Extension'; Extra = @{ Add = $true }; Max = 255 }
+			@{ Fn = 'Set-CDExclusionProcess'; Param = 'Process'; Extra = @{ Add = $true }; Max = 32767 }
+			@{ Fn = 'Set-CDExclusionIpAddress'; Param = 'IpAddress'; Extra = @{ Add = $true }; Max = 128 }
+		)
+		foreach ($C in $Cases)
+		{
+			foreach ($Bad in "a`nb", "a`0b", "a`tb", '', ('x' * ($C.Max + 1)))
+			{
+				$P = @{ ([string]$C.Param) = $Bad } + $C.Extra
+				{ & $C.Fn @P } | Should -Throw -Because ("{0} -{1} must refuse '{2}'" -f $C.Fn, $C.Param, ($Bad -replace '[\x00-\x1F]', '?').Substring(0, [Math]::Min(8, $Bad.Length)))
+			}
+		}
+		Should -Invoke -ModuleName ConfigureDefender Add-MpPreference -Times 0 -Exactly
+		Should -Invoke -ModuleName ConfigureDefender Remove-MpPreference -Times 0 -Exactly
+	}
+
+	It 'a hostile-looking but plain value is accepted as data and reaches Defender unchanged' {
+		$Evil = "C:\x'; Get-Process; '" + [char]0x2019 + '$(calc)\a.tmp'
+		Set-CDExclusionPath -Path $Evil -Add
+		Should -Invoke -ModuleName ConfigureDefender Add-MpPreference -Times 1 -Exactly -ParameterFilter { $ExclusionPath -eq $Evil }
+	}
+
+	It 'Set-CDASRRule refuses a GUID that is not a GUID and an action outside the allowed set' {
+		{ Set-CDASRRule -GUID 'x; calc' -Action Blocked } | Should -Throw
+		{ Set-CDASRRule -GUID 'be9ba2d9-53ea-4cdc-84e5-9b1eeee46550' -Action 'Blocked; calc' } | Should -Throw
+		{ Set-CDASRRule -RemoveGUID '../../x' } | Should -Throw
+	}
+
+	It 'Set-CDThreatAction refuses a level or action outside the allowed sets' {
+		{ Set-CDThreatAction -Level 'Severe; calc' -Action Clean } | Should -Throw
+		{ Set-CDThreatAction -Level Severe -Action 'Clean; calc' } | Should -Throw
+		Should -Invoke -ModuleName ConfigureDefender Set-MpPreference -Times 0 -Exactly
+	}
+
+	It 'Set-CDSetting refuses a name outside the list, and a value that is not True / False / a whole number' {
+		{ Set-CDSetting -Name 'ExclusionPath' -Value $true } | Should -Throw
+		{ Set-CDSetting -Name 'DisableRealtimeMonitoring' -Value 'x; calc' } | Should -Throw
+		{ Set-CDSetting -Name 'DisableRealtimeMonitoring' -Value @(1, 2) } | Should -Throw
+		{ Set-CDSetting -Name 'DisableRealtimeMonitoring' -Value 1.5 } | Should -Throw
+		Should -Invoke -ModuleName ConfigureDefender Set-MpPreference -Times 0 -Exactly
+	}
+
+	It 'Set-CDCIVerbose refuses a watchdog outside 0 to 1440 minutes before changing anything' {
+		{ Set-CDCIVerbose -WatchdogMinutes -1 } | Should -Throw
+		{ Set-CDCIVerbose -WatchdogMinutes 1441 } | Should -Throw
+		Should -Invoke -ModuleName ConfigureDefender Register-ScheduledTask -Times 0 -Exactly
+		Should -Invoke -ModuleName ConfigureDefender Get-WinEvent -Times 0 -Exactly
+	}
+
+	It 'no listed function evaluates a string or starts a program from a parameter' {
+		$Banned = 'Invoke-Expression', 'iex', 'Add-Type', 'Start-Process', 'Invoke-Command', 'Start-Job'
+		$Script:PolicyCopy = Join-Path $TestDrive 'RequestPolicyForNames.psd1'
+		[System.IO.File]::WriteAllBytes($Script:PolicyCopy, [System.IO.File]::ReadAllBytes((Join-Path $Script:ModulePath 'RequestPolicy.psd1')))
+		foreach ($N in (Import-PowerShellDataFile -LiteralPath $Script:PolicyCopy).AllowedFunctions)
+		{
+			$Ast = (Get-Command $N -Module ConfigureDefender).ScriptBlock.Ast
+			$Hits = @($Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in $Banned }, $true))
+			("{0}: {1} banned command(s)" -f $N, $Hits.Count) | Should -BeExactly ("{0}: 0 banned command(s)" -f $N)
+		}
+	}
+}
+
+# ============================================================
+Describe '0.6 / NamedPipe 0.20: the pipe-options file can only lower MaxMessageSize through NamedPipe''s own check' {
+	BeforeEach {
+		InModuleScope ConfigureDefender { $script:CDPipeInfo = $null; $script:CDSendRequestParams = $null }
+		Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
+		# Start-PipeSession is always mocked: nothing here can start an elevated server or reach a UAC prompt
+		Mock -ModuleName ConfigureDefender Start-PipeSession { @{ ServerClientParams = @{ PipeInfo = @{} }; SendRequestParams = @{ DataObject = @{} } } }
+	}
+	AfterEach { InModuleScope ConfigureDefender { $script:CDPipeInfo = $null; $script:CDSendRequestParams = $null } }
+
+	It 'with no options file the session options carry no MaxMessageSize (NamedPipe''s default applies)' {
+		Mock -ModuleName ConfigureDefender Test-Path { $false }
+		Open-CDPipeSession
+		Should -Invoke -ModuleName ConfigureDefender Start-PipeSession -Times 1 -Exactly -ParameterFilter { -not $Options.ContainsKey('MaxMessageSize') }
+	}
+
+	It 'a value NamedPipe accepts is passed on as MaxMessageSize, and the file is named to NamedPipe for its admin-only check' {
+		Mock -ModuleName ConfigureDefender Test-Path { $true }
+		Mock -ModuleName ConfigureDefender Import-PowerShellDataFile { @{ MaxMessageSize = 1048576 } }
+		Mock -ModuleName ConfigureDefender Resolve-PipeMaxMessageSize { 1048576 }
+		Open-CDPipeSession
+		Should -Invoke -ModuleName ConfigureDefender Start-PipeSession -Times 1 -Exactly -ParameterFilter { $Options['MaxMessageSize'] -eq 1048576 }
+		Should -Invoke -ModuleName ConfigureDefender Resolve-PipeMaxMessageSize -Times 1 -Exactly -ParameterFilter { $Value -eq 1048576 -and $OptionsPath -like '*ConfigureDefender\PipeOptions.psd1' }
+	}
+
+	It 'a value NamedPipe rejects (null) leaves the default in place' {
+		Mock -ModuleName ConfigureDefender Test-Path { $true }
+		Mock -ModuleName ConfigureDefender Import-PowerShellDataFile { @{ MaxMessageSize = 'huge' } }
+		Mock -ModuleName ConfigureDefender Resolve-PipeMaxMessageSize { $null }
+		Open-CDPipeSession
+		Should -Invoke -ModuleName ConfigureDefender Start-PipeSession -Times 1 -Exactly -ParameterFilter { -not $Options.ContainsKey('MaxMessageSize') }
+	}
+
+	It 'an unreadable options file does not stop the session: it warns, audits and keeps the default' {
+		Mock -ModuleName ConfigureDefender Test-Path { $true }
+		Mock -ModuleName ConfigureDefender Import-PowerShellDataFile { throw 'bad file' }
+		Mock -ModuleName ConfigureDefender Write-Warning {}
+		{ Open-CDPipeSession } | Should -Not -Throw
+		Should -Invoke -ModuleName ConfigureDefender Start-PipeSession -Times 1 -Exactly -ParameterFilter { -not $Options.ContainsKey('MaxMessageSize') }
+		Should -Invoke -ModuleName ConfigureDefender Write-MyCatchAudit -Times 1 -Exactly -ParameterFilter { $Source -like '*pipe options file*' }
+	}
+}
+
+# ============================================================
 # Keep this Describe LAST: it proves the run left the machine's real persisted catch-audit log alone.
+# ============================================================
+Describe '0.6 / NamedPipe 0.20: Invoke-CDRequest over a REAL non-elevated pipe session (read-only function, no UAC, no Defender change)' {
+	BeforeAll {
+		$Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Script:ModulePath 'Scripts\GUI-Helpers.ps1'), [ref]$null, [ref]$null)
+		. ([scriptblock]::Create($Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-CDRequest' }, $true).Extent.Text))
+		function Write-MyCatchAudit { param($Source, $ErrorRecord) $Script:RealAudited = $Source }
+		$Script:RealSession = $null
+		try
+		{
+			# Stage a plain copy of the module: the server reads RequestPolicy.psd1 from the module folder and refuses a link (OneDrive checkout).
+			$Script:StageRoot = Join-Path $TestDrive 'CDStage'
+			$Script:StageModule = Join-Path $Script:StageRoot 'ConfigureDefender\0.6'
+			New-Item -ItemType Directory -Path $Script:StageModule -Force | Out-Null
+			foreach ($Item in Get-ChildItem -LiteralPath $Script:ModulePath -Force | Where-Object { $_.Name -notin 'Tests', 'Docs', '.git' })
+			{
+				if ($Item.PSIsContainer) { Copy-Item -LiteralPath $Item.FullName -Destination (Join-Path $Script:StageModule $Item.Name) -Recurse }
+				else { [System.IO.File]::WriteAllBytes((Join-Path $Script:StageModule $Item.Name), [System.IO.File]::ReadAllBytes($Item.FullName)) }
+			}
+			# AdminRequired = $false: the server is an ordinary child process of this user, so no UAC prompt can appear.
+			$Opts = @{ AdminRequired = $false; WindowStyle = 'Hidden'; InfoDisplay = 0; NoExitOnError = $true; ClientConnectTimeout = 60000; AllowUntrustedModulePath = $true
+				ModuleToLoad = @{ Name = 'ConfigureDefender'; Version = '0.6'; Path = (Join-Path $Script:StageModule 'ConfigureDefender.psd1') } }
+			$Script:RealSession = Start-PipeSession -MyParameters @{ Action = 'Invoke' } -Options $Opts
+			$Script:RealSrp = $Script:RealSession.SendRequestParams
+			$Script:RealSrp['NoExitOnError'] = $true
+		}
+		catch { $Script:RealStartError = $_.Exception.Message }
+	}
+	AfterAll {
+		if ($Script:RealSession)
+		{
+			try { Stop-PipeSession -SendRequestParams $Script:RealSrp -PipeInfo $Script:RealSession.ServerClientParams.PipeInfo } catch { $null = $_ }
+		}
+	}
+
+	It 'the real session started' {
+		$Script:RealStartError | Should -BeNullOrEmpty
+		$Script:RealSession | Should -Not -BeNullOrEmpty
+	}
+
+	It 'three requests in a row (each uses the response object of the one before) round-trip with no error and no audit entry' {
+		$Script:RealAudited = $null
+		for ($i = 1; $i -le 3; $i++)
+		{
+			$Script:RealSrp.DataObject = Invoke-CDRequest -SRP $Script:RealSrp -Function 'Get-CDAllowedApplication'
+			([string]$Script:RealSrp.DataObject.Error) | Should -BeExactly ''
+		}
+		$Script:RealAudited | Should -BeNullOrEmpty
+	}
+
+	It 'a request with parameters round-trips, and the server refuses a function the module does not export and a parameter it does not declare' {
+		$Script:RealSrp.DataObject = Invoke-CDRequest -SRP $Script:RealSrp -Function 'Get-CDAllowedApplication' -Parameters @{ CheckMissing = $true }
+		([string]$Script:RealSrp.DataObject.Error) | Should -BeExactly ''
+		$Script:RealSrp.DataObject = Invoke-CDRequest -SRP $Script:RealSrp -Function 'Get-Process'
+		([string]$Script:RealSrp.DataObject.Error) | Should -Match 'not exported by the consumer module'
+		$Script:RealSrp.DataObject = Invoke-CDRequest -SRP $Script:RealSrp -Function 'Get-CDAllowedApplication' -Parameters @{ Bogus = 1 }
+		([string]$Script:RealSrp.DataObject.Error) | Should -Match "no parameter 'Bogus'"
+	}
+}
+
 Describe 'Suite hygiene' {
 	It 'leaves the persisted catch-audit log (CatchAudit.jsonl) unchanged' {
 		$After = if (Test-Path -LiteralPath $Script:CatchAuditPath) { (Get-FileHash -LiteralPath $Script:CatchAuditPath -Algorithm SHA256).Hash } else { 'ABSENT' }

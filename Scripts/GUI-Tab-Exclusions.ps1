@@ -1,5 +1,5 @@
 ﻿#region Tab 3 - Exclusions (ASR / Paths / Extensions / Processes / IPs)
-# The category table ($script:ExclTypes) and every function that works on it (Get-ExclCommand, Get-ExclFiltered,
+# The category table ($script:ExclTypes) and every function that works on it (Get-ExclRequest, Get-ExclFiltered,
 # Get-ExclValidation, Confirm-ExclValue, Show-ExclDialog) are in GUI-Helpers.ps1, dot-sourced before this file. This file only
 # builds the controls from that table and wires them, so a category is added or changed in ONE place.
 $TabExcl             = New-Tab 'Exclusions'
@@ -172,7 +172,7 @@ function Invoke-ExclRefresh
 	{
 		# Reading the ASR and process exclusion lists needs elevation, so every category is read through the elevated server
 		$SRP = Get-CDSRP
-		$SRP.DataObject = $script:ExclTypes[$Cat].Get | Send-Request @SRP
+		$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function $script:ExclTypes[$Cat].Get
 		if ($SRP.DataObject.Error) { $StatusLabel.Text = "Error: $($SRP.DataObject.Error)"; return }
 		$script:ExclUi[$Cat].Cache = @($SRP.DataObject.Result)
 		Update-ExclView $Cat
@@ -198,7 +198,7 @@ $TsBtnExclAdd.Add_Click({
 		try
 		{
 			$SRP = Get-CDSRP
-			$SRP.DataObject = (Get-ExclCommand $Cat $Val 'Add') | Send-Request @SRP
+			$Req = Get-ExclRequest $Cat $Val 'Add' -AllowBroad; $SRP.DataObject = Invoke-CDRequest -SRP $SRP @Req
 			if ($SRP.DataObject.Error) { $StatusLabel.Text = "Error: $($SRP.DataObject.Error)" } else { $TsBtnExclRefresh.PerformClick() }
 		}
 		catch { $StatusLabel.Text = 'Error: ' + $_.Exception.Message }
@@ -218,9 +218,9 @@ function Edit-ExclEntry ([string]$Cat)
 	{
 		$SRP = Get-CDSRP
 		# Add the new entry FIRST: if it fails the original is untouched.
-		$SRP.DataObject = (Get-ExclCommand $Cat $NewVal 'Add') | Send-Request @SRP
+		$Req = Get-ExclRequest $Cat $NewVal 'Add' -AllowBroad; $SRP.DataObject = Invoke-CDRequest -SRP $SRP @Req
 		if ($SRP.DataObject.Error) { $StatusLabel.Text = "Error adding the new entry (old entry left as it was): $($SRP.DataObject.Error)"; return }
-		$SRP.DataObject = (Get-ExclCommand $Cat $OldVal 'Remove') | Send-Request @SRP
+		$Req = Get-ExclRequest $Cat $OldVal 'Remove'; $SRP.DataObject = Invoke-CDRequest -SRP $SRP @Req
 		if ($SRP.DataObject.Error) { $StatusLabel.Text = "New entry added, but the old one could not be removed: $($SRP.DataObject.Error)" }
 		$TsBtnExclRefresh.PerformClick()
 	}
@@ -238,7 +238,7 @@ $TsBtnExclRemove.Add_Click({
 			$SRP = Get-CDSRP; $Ok = 0; $ErrCount = 0
 			foreach ($Li in $Selected)
 			{
-				$SRP.DataObject = (Get-ExclCommand $Cat $Li.Text 'Remove') | Send-Request @SRP
+				$Req = Get-ExclRequest $Cat $Li.Text 'Remove'; $SRP.DataObject = Invoke-CDRequest -SRP $SRP @Req
 				if ($SRP.DataObject.Error) { $ErrCount++; $StatusLabel.Text = "Error: $($SRP.DataObject.Error)" }
 				else { $Ok++ }
 			}

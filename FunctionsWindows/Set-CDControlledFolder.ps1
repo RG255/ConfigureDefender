@@ -24,6 +24,7 @@ Function Set-CDControlledFolder
 	param
 	(
 		[Parameter(Mandatory)]
+		[ValidatePattern('^[^\x00-\x1F]{1,32767}\z')]
 		[string]$Folder,
 
 		[Parameter(ParameterSetName = 'Add')]

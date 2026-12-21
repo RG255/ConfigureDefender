@@ -97,18 +97,18 @@ function Test-CDBroadExclusionPath
 {
 	<#
 		.SYNOPSIS
-		GUI-scope forwarder to the module's internal Test-CDBroadExclusionPath (True for a drive root or a core system folder).
+		GUI-scope forwarder to the module's internal Test-CDBroadExclusionPath (True for a broad exclusion: see that function for what is broad). -Kind is Path, Extension or Process.
 	#>
 	[CmdletBinding()]
 	[OutputType([bool])]
-	param([AllowEmptyString()][AllowNull()][string]$Path)
+	param([AllowEmptyString()][AllowNull()][string]$Path, [ValidateSet('Path', 'Extension', 'Process')][string]$Kind = 'Path')
 
 	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	try
 	{
 		$Mod = Get-Module ConfigureDefender
 		if (-not $Mod) { return $false }
-		return [bool](& $Mod { param($P) Test-CDBroadExclusionPath $P } $Path)
+		return [bool](& $Mod { param($P, $K) Test-CDBroadExclusionPath -Path $P -Kind $K } $Path $Kind)
 	}
 	catch
 	{
@@ -223,34 +223,59 @@ function Exit-GuiBusy
 	[System.Windows.Forms.Cursor]::Current = [System.Windows.Forms.Cursors]::Default
 }
 # ---------------------------------------------------------------------------
-# Quoting helper for command strings sent to the elevated server
+# Requests to the elevated server: function calls only, never script text
 # ---------------------------------------------------------------------------
 
-# Traced with -Option 5, 6 or 7 only: converter, runs once per value quoted into a request.
-function ConvertTo-CDEscapedArg
+function Invoke-CDRequest
 {
 	<#
 		.SYNOPSIS
-		Escapes a value so it can sit between single quotes in a command string sent to the elevated server.
+		Sends one function-call request to the elevated server and returns the response object.
 
 		.DESCRIPTION
-		The server turns the request string into a script block. PowerShell treats U+2018, U+2019, U+201A and
-		U+201B as single quotes as well as the ASCII apostrophe, so ALL of them are doubled here. Doubling only
-		the ASCII one lets a path such as Bob(curly quote)s\app.exe end the quoted string early. Control
-		characters are refused: no valid path, process name, extension or IP address contains one.
+		Every elevated action is a call to one of this module's own exported functions (listed in RequestPolicy.psd1): the request
+		carries the function NAME and the parameters as data (NamedPipe 0.20 FunctionCall), so no value is ever parsed as PowerShell
+		and nothing needs quoting. The function validates its own parameters on the server. The session's own request parameters
+		are copied, so its stored Type is left alone.
+
+		.PARAMETER SRP
+		The session's request parameters (from Get-CDSRP).
+
+		.PARAMETER Function
+		Name of the module function to call.
+
+		.PARAMETER Parameters
+		Hashtable of parameter name -> value. Switch parameters are given as $true.
 
 		.EXAMPLE
-		$SRP.DataObject = ("Set-CDExclusionPath -Path '{0}' -Add" -f (ConvertTo-CDEscapedArg $Val)) | Send-Request @SRP
+		$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDExclusionPath' -Parameters @{ Path = $Val; Add = $true }
 	#>
 	[CmdletBinding()]
-	[OutputType([string])]
-	param([AllowEmptyString()][string]$Value)
+	param
+	(
+		[Parameter(Mandatory)][System.Collections.IDictionary]$SRP,
+		[Parameter(Mandatory)][ValidatePattern('^[A-Za-z][A-Za-z0-9\-]{0,127}$')][string]$Function,
+		[hashtable]$Parameters = @{}
+	)
 
-	If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
-
-
-	if ($Value -match '[\x00-\x1F]') { throw 'The value contains control characters and cannot be sent to the elevated server.' }
-	[regex]::Replace($Value, "(['‘’‚‛])", '$1$1')
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
+	try
+	{
+		$Call = @{}
+		foreach ($Key in $SRP.Keys) { $Call[$Key] = $SRP[$Key] }
+		$Call['Type'] = 'FunctionCall'
+		# The response object a previous request returned may not carry a Parameters member yet; Send-Request needs one.
+		$DO = $Call['DataObject']
+		if ($DO -is [System.Collections.IDictionary]) { $DO['Parameters'] = $Parameters }
+		elseif ($null -ne $DO.PSObject.Properties['Parameters']) { $DO.Parameters = $Parameters }
+		else { Add-Member -InputObject $DO -NotePropertyName 'Parameters' -NotePropertyValue $Parameters -Force }
+		$Function | Send-Request @Call
+	}
+	catch
+	{
+		Write-MyCatchAudit -Source 'Invoke-CDRequest: sending a function-call request' -ErrorRecord $_
+		throw
+	}
 }
 
 # ---------------------------------------------------------------------------
@@ -793,31 +818,41 @@ $script:ExclTypes = [ordered]@{
 	IP   = @{ Button = 'IPs';        Tip = 'Show IP address exclusions';          Label = 'Exclusion IPs';        Column = 'IP Address';    Get = 'Get-CDExclusionIpAddress'; Set = 'Set-CDExclusionIpAddress'; Param = 'IpAddress'; Kind = 'IP';        AddTitle = 'Add Exclusion IP Address';     EditTitle = 'Edit Exclusion IP Address'; Prompt = 'IP address to exclude (IPv4 or IPv6):' }
 }
 
-# Traced with -Option 5, 6 or 7 only: formatter, builds the request text once per entry (a multi-remove calls it for each one).
-function Get-ExclCommand
+# Traced with -Option 5, 6 or 7 only: formatter, builds the request once per entry (a multi-remove calls it for each one).
+function Get-ExclRequest
 {
 	<#
 		.SYNOPSIS
-		Builds the command string sent to the elevated server to add or remove one exclusion entry.
+		Builds the function-call request (Function and Parameters, ready to splat into Invoke-CDRequest) that adds or removes one exclusion entry.
 
 		.DESCRIPTION
-		The value is quoted with ConvertTo-CDEscapedArg, which doubles every character PowerShell treats as a single quote
-		(including the curly ones) and refuses control characters.
+		The value travels as data. A value with a control character is refused here, before anything is sent; the server function checks it again.
 	#>
 	[CmdletBinding()]
-	[OutputType([string])]
+	[OutputType([hashtable])]
 	param
 	(
 		[Parameter(Mandatory)][ValidateScript({ $script:ExclTypes.Contains($_) })][string]$Category,
 		[Parameter(Mandatory)][string]$Value,
-		[Parameter(Mandatory)][ValidateSet('Add', 'Remove')][string]$Verb
+		[Parameter(Mandatory)][ValidateSet('Add', 'Remove')][string]$Verb,
+		[switch]$AllowBroad
 	)
 
 	If ((4 -band ($env:MyFunctionTraceEnabled -as [Int])) -and (Get-Command -Name Write-MyFunctionTrace -ErrorAction SilentlyContinue)) { Write-MyFunctionTrace }
-
-
-	$Type = $script:ExclTypes[$Category]
-	"{0} -{1} '{2}' -{3}" -f $Type.Set, $Type.Param, (ConvertTo-CDEscapedArg $Value), $Verb
+	try
+	{
+		if ($Value -match '[\x00-\x1F]') { throw 'The value contains control characters and cannot be sent to the elevated server.' }
+		$Type = $script:ExclTypes[$Category]
+		$Params = @{ ([string]$Type.Param) = $Value; ([string]$Verb) = $true }
+		# -AllowBroad means the caller has had the user confirm (Confirm-ExclValue); it is sent only when the value really is broad. The server refuses a broad Add without it.
+		if ($AllowBroad -and $Verb -eq 'Add' -and $Type.Kind -in 'Path', 'Extension', 'Process' -and (Test-CDBroadExclusionPath -Path $Value -Kind $Type.Kind)) { $Params['AllowBroad'] = $true }
+		@{ Function = $Type.Set; Parameters = $Params }
+	}
+	catch
+	{
+		Write-MyCatchAudit -Source 'Get-ExclRequest: building an exclusion request' -ErrorRecord $_
+		throw
+	}
 }
 
 # Traced with -Option 5, 6 or 7 only: runs on every filter keystroke (high-frequency UI event).
@@ -885,7 +920,7 @@ function Confirm-ExclValue
 		message box and returns False.
 
 		.DESCRIPTION
-		A path category value that covers a whole drive or a core system folder (Test-CDBroadExclusionPath) is valid but asks
+		A path, extension or process value that is BROAD (Test-CDBroadExclusionPath) is valid but asks
 		a Yes / No question first, defaulting to No.
 	#>
 	[CmdletBinding()]
@@ -899,10 +934,11 @@ function Confirm-ExclValue
 		[System.Windows.Forms.MessageBox]::Show($Problem.Message, $Problem.Title, 'OK', 'Warning') | Out-Null
 		return $false
 	}
-	if ($script:ExclTypes[$Category].Kind -eq 'Path' -and (Test-CDBroadExclusionPath $Value))
+	$Kind = [string]$script:ExclTypes[$Category].Kind
+	if ($Kind -in 'Path', 'Extension', 'Process' -and (Test-CDBroadExclusionPath -Path $Value -Kind $Kind))
 	{
 		$Answer = [System.Windows.Forms.MessageBox]::Show(
-			"'$Value' covers a whole drive or a core system folder. Everything under it would be exempt from Defender scanning.`n`nAdd this broad exclusion anyway?",
+			"'$Value' is a BROAD exclusion (a whole drive or share, a core system folder, a wide wildcard, an executable or script file type, or a general interpreter). It would exempt a large part of the system from Defender scanning.`n`nAdd this broad exclusion anyway?",
 			'Broad exclusion', 'YesNo', 'Warning', 'Button2')
 		return ($Answer -eq 'Yes')
 	}

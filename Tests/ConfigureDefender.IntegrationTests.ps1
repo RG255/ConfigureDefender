@@ -65,14 +65,19 @@ function Invoke-PipeCommand
 {
 	<#
         .SYNOPSIS
-        Send a command string to the elevated pipe server and return the result object.
+        Call a module function on the elevated pipe server (a function-call request: name + data parameters) and return the result object.
         Sets $script:LastPipeError to the error string (empty string if none).
     #>
 	param(
-		[string]$Command,
+		[string]$Function,
+		[hashtable]$Parameters,
 		[hashtable]$SRP
 	)
-	$SRP.'DataObject' = $Command | Send-Request @SRP
+	$Call = @{}
+	foreach ($Key in $SRP.Keys) { $Call[$Key] = $SRP[$Key] }
+	$Call['Type'] = 'FunctionCall'
+	$Call['DataObject']['Parameters'] = $Parameters
+	$SRP.'DataObject' = $Function | Send-Request @Call
 	$script:LastPipeError = $SRP.'DataObject'.Error
 	$SRP.'DataObject'.Result
 }
@@ -250,15 +255,11 @@ try
 				$CurrentNP = (Get-CDNetworkProtection).Description
 				Write-Host ("  Current NP state: {0}" -f $CurrentNP) -ForegroundColor Gray
 
-				$SetCmd = switch ($CurrentNP)
-				{
-					'Enabled'  { 'Set-CDNetworkProtection -Enable' }
-					'Audit'    { 'Set-CDNetworkProtection -Audit' }
-					'Disabled' { 'Set-CDNetworkProtection -Disable' }
-					default    { throw "Unknown NP state: $CurrentNP" }
-				}
-				Write-Host ("  Sending: {0}" -f $SetCmd) -ForegroundColor Gray
-				$Res = Invoke-PipeCommand -Command $SetCmd -SRP $SRP
+				# The same path the GUI's Settings tab takes: Set-CDSetting (a listed function) with the current numeric value.
+				if ($CurrentNP -like 'Unknown*') { throw "Unknown NP state: $CurrentNP" }
+				$CurrentNPValue = [int](Get-CDNetworkProtection).Value
+				Write-Host ("  Sending: Set-CDSetting EnableNetworkProtection = {0}" -f $CurrentNPValue) -ForegroundColor Gray
+				$Res = Invoke-PipeCommand -Function 'Set-CDSetting' -Parameters @{ Name = 'EnableNetworkProtection'; Value = $CurrentNPValue } -SRP $SRP
 				if ($script:LastPipeError)
 				{ throw "Pipe error: $($script:LastPipeError)" }
 
@@ -286,15 +287,11 @@ try
 				$CurrentCFA = (Get-CDControlledFolderAccess).Description
 				Write-Host ("  Current CFA state: {0}" -f $CurrentCFA) -ForegroundColor Gray
 
-				$SetCmd = switch ($CurrentCFA)
-				{
-					'Enabled'  { 'Set-CDControlledFolderAccess -Enable' }
-					'Audit'    { 'Set-CDControlledFolderAccess -Audit' }
-					'Disabled' { 'Set-CDControlledFolderAccess -Disable' }
-					default    { throw "Unknown CFA state: $CurrentCFA" }
-				}
-				Write-Host ("  Sending: {0}" -f $SetCmd) -ForegroundColor Gray
-				$Res = Invoke-PipeCommand -Command $SetCmd -SRP $SRP
+				# The same path the GUI's Settings tab takes: Set-CDSetting (a listed function) with the current numeric value.
+				if ($CurrentCFA -like 'Unknown*') { throw "Unknown CFA state: $CurrentCFA" }
+				$CurrentCFAValue = [int](Get-CDControlledFolderAccess).Value
+				Write-Host ("  Sending: Set-CDSetting EnableControlledFolderAccess = {0}" -f $CurrentCFAValue) -ForegroundColor Gray
+				$Res = Invoke-PipeCommand -Function 'Set-CDSetting' -Parameters @{ Name = 'EnableControlledFolderAccess'; Value = $CurrentCFAValue } -SRP $SRP
 				if ($script:LastPipeError)
 				{ throw "Pipe error: $($script:LastPipeError)" }
 
@@ -324,9 +321,8 @@ try
 				$Rule = @($Rules)[0]
 				Write-Host ("  Using rule: {0} ({1})" -f $Rule.GUID, $Rule.Action) -ForegroundColor Gray
 
-				$SetCmd = 'Set-CDASRRule -GUID "{0}" -Action {1}' -f $Rule.GUID, $Rule.Action
-				Write-Host ("  Sending: {0}" -f $SetCmd) -ForegroundColor Gray
-				$Res = Invoke-PipeCommand -Command $SetCmd -SRP $SRP
+				Write-Host ("  Sending: Set-CDASRRule {0} {1}" -f $Rule.GUID, $Rule.Action) -ForegroundColor Gray
+				$Res = Invoke-PipeCommand -Function 'Set-CDASRRule' -Parameters @{ GUID = [string]$Rule.GUID; Action = [string]$Rule.Action } -SRP $SRP
 				if ($script:LastPipeError)
 				{ throw "Pipe error: $($script:LastPipeError)" }
 

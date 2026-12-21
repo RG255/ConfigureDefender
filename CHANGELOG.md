@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## [0.6] - 2026-11-11
 
+### Amended 2026-12-21
+
+- A broad exclusion is now REFUSED on Add unless the new `-AllowBroad` switch is given (Set-CDExclusionPath, Set-CDASRExclusion, Set-CDExclusionExtension, Set-CDExclusionProcess; Remove is never blocked). The check is on the server side (Assert-CDExclusionPath), so a request that skips the GUI is refused too. The Exclusions tab still asks Yes / No (default No) and sends `-AllowBroad` only after Yes; the Yes / No question now also covers extensions and processes.
+- "Broad" is wider (Test-CDBroadExclusionPath): the Users folder and system folders on any drive, share roots, wide wildcards (`*.exe`, `C:\*\*.exe`), a drive root in any form (`\\?\C:\`); executable and script file types as extension exclusions; general interpreters and shells as process exclusions. The full list is in the USERGUIDE ("Broad exclusions").
+- Now requires NamedPipe 0.21 (was 0.20); no code change. `RequestPolicy.psd1` now ships in `Mode = 'Enforce'` (the 2026-12-18 entry below describes it as Audit): a request outside the policy is refused and logged (event 4515); README and USERGUIDE updated.
+
+- Set-CDASRExclusion now validates the path when ADDING (empty or whitespace, < > " | or control characters, over 32767 characters), through one internal helper (Assert-CDExclusionPath) that Set-CDExclusionPath uses too. Remove is unchanged and works for any existing entry.
+- Tests only: the NamedPipe pin test follows Modules\NamedPipe\LiveVersion.psd1, and the request-policy and real-session tests read or load a plain-file copy of RequestPolicy.psd1 (a OneDrive checkout makes the source a link, which NamedPipe refuses).
+
+### Amended 2026-12-18
+
+- Now requires NamedPipe 0.20 (was 0.19).
+- Elevated actions are now function-call requests (NamedPipe 0.20): the GUI sends the name of a module function and its parameters as data instead of building a command string, so no value is ever parsed as PowerShell and nothing needs quoting. The helper `Invoke-CDRequest` (in `Scripts\GUI-Helpers.ps1`) does the sending; `Get-ExclCommand` became `Get-ExclRequest` and `ConvertTo-CDEscapedArg` is gone.
+- New `RequestPolicy.psd1` in the module folder lists the 17 functions the elevated server may call and no script-text commands. It ships in `Mode = 'Audit'`: nothing is blocked, and a request outside the list writes a Warning (event 4514, source `NamedPipe`) to the Application log. See "Request policy" in `Docs\USERGUIDE.md` before changing it to `Enforce`.
+- The elevated functions now check their own parameters: `Set-CDAllowedApplication`, `Set-CDASRExclusion`, `Set-CDControlledFolder` and `Set-CDExclusion*` refuse control characters and over-long values (255 characters for an extension, 128 for an IP address, 32767 otherwise); `Set-CDSetting` accepts only True, False or a whole number as a value; `Set-CDCIVerbose -WatchdogMinutes` is limited to 0 to 1440.
+- An optional `PipeOptions.psd1` in a `ConfigureDefender` folder under the common application data folder can set `MaxMessageSize` (NamedPipe honours it only when the file is administrator-only). No file: NamedPipe's default.
+- The standalone integration script now sends function calls, and its Network Protection and Controlled Folder Access round-trips go through `Set-CDSetting`, the path the Settings tab takes.
+
 ### Amended 2026-12-17
 
 - Now requires NamedPipe 0.19 (was 0.18); no code change. NamedPipe 0.19 refuses to start an elevated server from a folder that is not admin-only: run the module from its installed location under Program Files (the normal case) and nothing changes. Running it from a source or synced folder with elevation is now refused before the UAC prompt.

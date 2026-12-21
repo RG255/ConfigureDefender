@@ -15,13 +15,13 @@ A PowerShell module for managing Microsoft Defender configuration on Windows 10/
 - WinForms GUI front-end - no PowerShell experience required
 - Write operations routed through a persistent elevated NamedPipe server (single UAC prompt per session)
 - Every change the module makes to Defender is recorded in the Application event log (source `ConfigureDefender`, events 4001-4009)
-- Safety checks in the GUI: Rm Missing lists the entries and asks first; a broad exclusion (a whole drive or a core system folder) asks first
+- Safety checks in the GUI: Rm Missing lists the entries and asks first; a broad exclusion (a whole drive or share, a core system folder, a wide wildcard, an executable or script file type, a general interpreter or shell) asks first, and the elevated server refuses it unless `-AllowBroad` is given
 
 ## Requirements
 
 - Windows 10 / Windows 11
 - Windows PowerShell 5.1
-- [NamedPipe module v0.19](https://github.com/RG255/NamedPipe) (ConfigureDefender 0.6 is pinned to exactly this version)
+- [NamedPipe module v0.21](https://github.com/RG255/NamedPipe) (ConfigureDefender 0.6 is pinned to exactly this version)
 
 ## Installation
 
@@ -61,9 +61,15 @@ Get-CDEvent -Filter ASR -Since (Get-Date).AddDays(-7)
 # Write operations - elevation required (triggers UAC once)
 Open-CDPipeSession
 $SRP = Get-CDSendRequestParam
-$SRP.'DataObject' = 'Set-CDNetworkProtection -Enable' | Send-Request @SRP -NoExitOnError
+$SRP.'Type' = 'FunctionCall'    # a call to one of the module's own functions: name + parameters as data
+$SRP.'DataObject'.'Parameters' = @{ Name = 'EnableNetworkProtection'; Value = 1 }
+$SRP.'DataObject' = 'Set-CDSetting' | Send-Request @SRP
 Close-CDPipeSession
 ```
+
+### Request policy
+
+Elevated actions are sent to the elevated server as function calls (a function name plus parameters as data, never script text), and the module ships a `RequestPolicy.psd1` that lists the functions the server may call. It ships in `Mode = 'Enforce'`: a request outside the policy is refused and logged (event 4515, source `NamedPipe`) to the Application log. Switch it to `Audit` (log only, nothing blocked) to find out what a new action needs. See "Request policy" in [Docs/USERGUIDE.md](Docs/USERGUIDE.md).
 
 ## Documentation
 

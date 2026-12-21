@@ -238,7 +238,7 @@ $LvSettings.Add_DoubleClick({
 				$ValStr = if ($NewVal -is [bool]) { if ($NewVal) { '$true' } else { '$false' } } else { "$NewVal" }
 				# 6>$null: NamedPipe prints the server's full error report on the console for a failed request; this tab shows the
 				# cause itself (known Tamper Protection block) and re-emits any other error text below.
-				$SRP.DataObject = "Set-CDSetting -Name '$Name' -Value $ValStr" | Send-Request @SRP 6>$null
+				$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDSetting' -Parameters @{ Name = [string]$Name; Value = $NewVal } 6>$null
 				$ReqError = $SRP.DataObject.Error
 				$TamperText = $null
 				if ($ReqError -and (($ReqError -replace '\s+', ' ') -match '(Tamper Protection is on and is blocking this change.*?then try again\.)'))

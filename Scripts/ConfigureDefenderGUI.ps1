@@ -36,11 +36,9 @@
 	  # On first admin operation:
 	  Open-CDPipeSession
 
-	  # Send a command to the elevated server:
-	  $Mod = Get-Module ConfigureDefender
-	  $SRP = $Mod.Invoke({ $script:CDSendRequestParams })
-	  $SRP.DataObject = 'Set-CDASRRule -GUID "{0}" -Action Blocked' -f $GUID
-	  Send-Request @SRP
+	  # Call a module function on the elevated server (function-call request: the name and the parameters are data, no script text):
+	  $SRP = Get-CDSRP
+	  $SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDASRRule' -Parameters @{ GUID = $GUID; Action = 'Blocked' }
 	  $Result = $SRP.DataObject.Result
 	  $Err    = $SRP.DataObject.Error
 

@@ -21,7 +21,7 @@ Write operations that require elevation are routed through a NamedPipe elevated 
 - Inspect Defender event log (ASR and CFA violations)
 - GUI front-end with elevation via NamedPipe (no UAC prompt on each action)
 
-**Dependencies:** NamedPipe module v0.19 (pinned: `RequiredVersion = '0.19'` in the manifest), PowerShell 5.1+, Windows only.
+**Dependencies:** NamedPipe module v0.21 (pinned: `RequiredVersion = '0.21'` in the manifest), PowerShell 5.1+, Windows only.
 NamedPipe 0.17 and later check every line sent between the GUI and the elevated server (length, an authentication code and a request
 id), so a damaged, forged or replayed message is refused with an error beginning `Pipe frame rejected`. That should never appear in
 normal use; if it does, see the NamedPipe user guide. NamedPipe 0.18 also checks that the elevated process serving the pipe is the one
@@ -74,9 +74,11 @@ Get-CDNetworkProtection
 # Open an elevated session for admin operations (triggers UAC once)
 Open-CDPipeSession
 
-# Send an admin command through the pipe
+# Send an admin request through the pipe: a call to one of the module's own functions, name + parameters as data
 $SRP = Get-CDSendRequestParam
-$SRP.'DataObject' = 'Set-CDNetworkProtection -Enable' | Send-Request @SRP -NoExitOnError
+$SRP.'Type' = 'FunctionCall'
+$SRP.'DataObject'.'Parameters' = @{ Name = 'EnableNetworkProtection'; Value = 1 }
+$SRP.'DataObject' = 'Set-CDSetting' | Send-Request @SRP
 $SRP.'DataObject'.Result
 $SRP.'DataObject'.Error
 
@@ -119,9 +121,10 @@ Open-CDPipeSession
 
 $SRP = Get-CDSendRequestParam
 
-# Run any exported function on the elevated server
-$SRP.'DataObject' = 'Set-CDASRRule -GUID "be9ba2d9-53ea-4cdc-84e5-9b1eeee46550" -Action Blocked' |
-    Send-Request @SRP -NoExitOnError
+# Call a function listed in RequestPolicy.psd1 on the elevated server (see "Request policy" below)
+$SRP.'Type' = 'FunctionCall'
+$SRP.'DataObject'.'Parameters' = @{ GUID = 'be9ba2d9-53ea-4cdc-84e5-9b1eeee46550'; Action = 'Blocked' }
+$SRP.'DataObject' = 'Set-CDASRRule' | Send-Request @SRP
 
 # Check result
 if ($SRP.'DataObject'.Error)
@@ -133,6 +136,43 @@ else
     $SRP.'DataObject'.Result
 }
 ```
+
+### Request policy (NamedPipe 0.20 and later)
+
+Every elevated action is a call to one of this module's own functions, sent as a **function-call request**: the request
+carries the function name and the parameters as data, never script text, so nothing a user types or a file name contains
+can be run as PowerShell on the elevated side. Each of those functions checks its own parameters (text length and control
+characters, GUID format, the allowed values of an action or level, whole-number ranges) and refuses bad input before it
+touches Defender.
+
+`RequestPolicy.psd1`, in the module folder, tells the elevated server which functions it may call. It is read once, when the
+elevated server starts, from the installed (administrator-only) module folder, so a standard user cannot change it for a
+running session. It lists the Get-/Set-CD* functions the GUI uses, no script-text commands, and sets
+`RequireFunctionCalls = $true`.
+
+**It ships in `Mode = 'Enforce'`.** A request outside the policy is refused, and one entry is written to the Application log
+(source `NamedPipe`, event id 4515) naming the function and the reason, never a parameter value. `Mode = 'Audit'` blocks nothing
+but logs what Enforce would have refused (event id 4514).
+Other ids you may see: 4516 (the policy file is invalid or not administrator-only:
+everything is refused), 4518 (a policy entry was ignored), 4519 (no policy file: the server runs whatever is sent).
+
+To find out what a new action or your own script needs, edit `RequestPolicy.psd1` in the installed folder (as an administrator),
+set `Mode` to `'Audit'` and open a new elevated session: use every GUI tab and every command you rely on and look for 4514,
+4516, 4518 or 4519 entries for ConfigureDefender sessions. Then list what is missing and set `Mode` back to `'Enforce'`.
+Your own scripts that send requests to the pipe must use function calls for the listed functions; script text is refused under Enforce.
+
+**Message size.** Requests and responses are limited by NamedPipe's `MaxMessageSize` (default about 268 million
+characters). An optional machine-wide file `PipeOptions.psd1` in a `ConfigureDefender` folder under the common application data
+folder (`C:\ProgramData` on a default install) may lower it:
+
+```powershell
+@{ MaxMessageSize = 1048576 }
+```
+
+The value is used only when the file and its folder can be written by administrators only; otherwise NamedPipe ignores it
+with a warning. 1048576 is a sensible limit: the largest request this module can send (a 32,767-character path) is about
+45,000 characters on the wire and a list of 1,000 allowed applications with 260-character paths is about 350,000, measured
+with NamedPipe's own serializer.
 
 ## Function Reference
 
@@ -298,8 +338,9 @@ Returns the list of paths excluded from all ASR rules. Intended to run on the el
 server via pipe.
 
 ```powershell
-# From GUI (via pipe):
-'Get-CDASRExclusion' | Send-Request @SRP -NoExitOnError
+# From GUI (via pipe, as a function-call request with no parameters):
+$SRP.'Type' = 'FunctionCall'; $SRP.'DataObject'.'Parameters' = @{}
+'Get-CDASRExclusion' | Send-Request @SRP
 
 # Direct (only works if already elevated):
 Get-CDASRExclusion
@@ -316,9 +357,11 @@ Returns the list of applications allowed to access Controlled Folders. Intended 
 the elevated server via pipe.
 
 ```powershell
-# Via pipe from GUI:
-'Get-CDAllowedApplication' | Send-Request @SRP -NoExitOnError
-'Get-CDAllowedApplication -CheckMissing' | Send-Request @SRP -NoExitOnError
+# Via pipe from GUI (function-call requests; set $SRP.'Type' = 'FunctionCall' first):
+$SRP.'DataObject'.'Parameters' = @{}
+'Get-CDAllowedApplication' | Send-Request @SRP
+$SRP.'DataObject'.'Parameters' = @{ CheckMissing = $true }
+'Get-CDAllowedApplication' | Send-Request @SRP
 ```
 
 **Parameters:**
@@ -371,10 +414,14 @@ Set-CDASRRule -RemoveAll
 
 Adds or removes an ASR exclusion path.
 
+On Add the path must not be empty or whitespace, must not contain < > " | or control characters, and may be at most 32767 characters (the same rule as Set-CDExclusionPath). Remove has no such check, so an existing entry can always be removed.
+
 ```powershell
 Set-CDASRExclusion -Path 'C:\MyApp\'           # Add (default)
 Set-CDASRExclusion -Path 'C:\MyApp\' -Remove
 ```
+
+A broad path (see "Broad exclusions") is refused on Add unless `-AllowBroad` is given.
 
 ---
 
@@ -532,10 +579,23 @@ says so and no box appears.
 
 ### Broad exclusions (Exclusions tab)
 
-Adding or editing an ASR or path exclusion that covers a whole drive or a core folder (a drive root such as `C:\` or `C:\*`, a bare `*`,
-the Windows folder or its System32 folder, Program Files, Program Files (x86), ProgramData, the Users folder, your profile folder) asks
-"Add this broad exclusion anyway?" (default **No**). The same paths added from the command line, or from the Events tab, are accepted
-with a warning and the event log entry is marked `(BROAD path)`.
+A **broad** exclusion exempts far more than one program or folder. It is refused by the elevated server unless the caller passes
+`-AllowBroad`, so a request that skips the GUI cannot add one by accident. Remove is never blocked. What counts as broad:
+
+- **Paths** (also ASR exclusions): a drive root in any form (`C:\`, `C:`, `C:\*`, `\\?\C:\`, `\\?\Volume{...}\`); a share root or bare server
+  (`\\server\share`, `\\server\share\*`, `\\server`); on ANY drive the Windows folder, Windows\System32, Windows\SysWOW64, Program Files,
+  Program Files (x86), ProgramData and Users; the same folders named by this computer's environment variables and your profile folder; a
+  wide wildcard, meaning a pattern whose directory part is empty, a drive root or already broad (`*`, `*.exe`, `C:\*\*.exe`, `C:\**`,
+  `C:\Windows\*.dll`). Folders BELOW those are not broad (`C:\Windows\Temp`, `C:\Users\Name\Downloads`, `C:\Temp\*.tmp`, a named program folder).
+- **Extensions**: an executable or script type: exe, dll, sys, scr, com, bat, cmd, ps1, psm1, vbs, vbe, js, jse, wsf, msi, msp, lnk, hta, cpl,
+  jar (with or without a leading dot or wildcard), or an empty or wildcard-only extension. Ordinary types such as txt, log or tmp are not broad.
+- **Processes**: a general interpreter or shell, by name or by any path: powershell.exe, pwsh.exe, cmd.exe, wscript.exe, cscript.exe,
+  mshta.exe, rundll32.exe, regsvr32.exe, msiexec.exe, python.exe, or a wildcard-only name. Ordinary programs are not broad.
+
+To review or change the two lists (extensions, processes), edit the top of `FunctionsWindows\Test-CDBroadExclusionPath.ps1`; the folder rules are in
+the same file. In the GUI, adding or editing any such entry on the Exclusions tab asks "Add this broad exclusion anyway?" (default **No**); the
+GUI sends `-AllowBroad` only after you answer Yes. From the command line, without `-AllowBroad` the function stops with a message that names the
+switch; with it the entry is added with a warning and the event log entry is marked `(BROAD)`.
 
 ### Application event log entries
 
@@ -624,9 +684,8 @@ actually failed against it). Calling it repeatedly is cheap and safe.
 # On first admin button click (Get-CDSRP opens session automatically):
 $SRP = Get-CDSRP    # opens pipe if not already open; UAC prompt appears once
 
-# On each admin operation:
-$SRP.DataObject = 'Set-CDASRRule -GUID "..." -Action Blocked' |
-    Send-Request @SRP -NoExitOnError
+# On each admin operation (Invoke-CDRequest sends a function-call request: the function name and the parameters as data):
+$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDASRRule' -Parameters @{ GUID = $Guid; Action = 'Blocked' }
 if ($SRP.DataObject.Error) { $StatusLabel.Text = "Error: $($SRP.DataObject.Error)" }
 
 # In Form.Add_FormClosed event (already wired in main file):
@@ -867,6 +926,8 @@ Set-CDExclusionProcess -Process 'myapp.exe'          # Add (default)
 Set-CDExclusionProcess -Process 'myapp.exe' -Remove
 ```
 
+A general interpreter or shell (powershell.exe, cmd.exe, python.exe, ...; by name or by any path) is broad and is refused on Add unless `-AllowBroad` is given (see "Broad exclusions").
+
 ---
 
 ### Set-CDExclusionPath [admin]
@@ -880,8 +941,12 @@ Set-CDExclusionPath -Path 'C:\MyApp\' -Remove
 
 The path is checked when it is added (not when it is removed): no `< > " |` or control characters, at most 32767 characters (the Windows
 extended-path maximum; an entry longer than 260 characters can be added again). UNC paths are allowed. A **broad** path (a drive root, a
-bare `*`, the Windows folder, Program Files and similar - see "Broad exclusions") is still added, with a warning, and the Application
-event log entry (4002) is marked `(BROAD path)`.
+bare `*`, a core system folder on any drive, a share root, a wide wildcard and similar - see "Broad exclusions") is refused when added
+unless `-AllowBroad` is given; with it the path is added with a warning and the Application event log entry (4002) is marked `(BROAD)`.
+
+```powershell
+Set-CDExclusionPath -Path 'D:\Users' -AllowBroad    # add an entry that counts as broad
+```
 
 ---
 
@@ -893,6 +958,8 @@ Adds or removes a file extension exclusion.
 Set-CDExclusionExtension -Extension '.log'          # Add (default)
 Set-CDExclusionExtension -Extension '.log' -Remove
 ```
+
+An executable or script type (exe, dll, ps1, js, msi, ...) is broad and is refused on Add unless `-AllowBroad` is given (see "Broad exclusions").
 
 ---
 
@@ -974,7 +1041,7 @@ Show-MyCatchAuditSummary -ImportSpill
 Elevation failed. Ensure the account has admin rights and UAC is not blocked by policy.
 
 ### Set-CD* commands return errors but do not throw
-When using `Send-Request @SRP -NoExitOnError`, errors are returned in
+When using `Send-Request @SRP` (the session already carries `NoExitOnError`), errors are returned in
 `$SRP.'DataObject'.Error` rather than thrown. Always check `.Error` after pipe commands.
 
 ### Pipe session drops mid-session
@@ -983,7 +1050,7 @@ a dropped session transparently.
 
 ### "Module not found" in elevated server
 Ensure ConfigureDefender is deployed to a path in `$env:PSModulePath` (e.g.
-`C:\Program Files\WindowsPowerShell\Modules\ConfigureDefender\0.6\`). NamedPipe 0.19 must be installed beside it.
+`C:\Program Files\WindowsPowerShell\Modules\ConfigureDefender\0.6\`). NamedPipe 0.21 must be installed beside it.
 
 ### Get-CDEvent returns nothing (or the Events tab / SAC filter is empty)
 The event log query defaults to events since the last boot. Use `-Since` with an earlier

@@ -91,6 +91,8 @@ $script:FunctionExportTable = @{
 	'Test-CDEntryMissing'          = $false
 	# Broad-exclusion-path rule behind the warning (used by Set-CDExclusionPath / Set-CDASRExclusion and the Exclusions tab) - internal
 	'Test-CDBroadExclusionPath'    = $false
+	# Add-time exclusion path rule shared by Set-CDExclusionPath and Set-CDASRExclusion - internal
+	'Assert-CDExclusionPath'       = $false
 	# Allowed-application path rule (Set-CDAllowedApplication -Add and the Allowed Applications tab) - internal
 	'Test-CDAllowedApplicationPath' = $false
 	# Event-log reader behind Get-CDEvent (2026-10-18) - internal

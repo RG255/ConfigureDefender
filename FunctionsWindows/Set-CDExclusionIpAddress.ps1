@@ -25,6 +25,7 @@ Function Set-CDExclusionIpAddress
 	param
 	(
 		[Parameter(Mandatory)]
+		[ValidatePattern('^[^\x00-\x1F]{1,128}\z')]
 		[string]$IpAddress,
 
 		[Parameter(ParameterSetName = 'Add')]

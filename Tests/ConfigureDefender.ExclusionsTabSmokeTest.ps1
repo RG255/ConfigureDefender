@@ -43,8 +43,18 @@ function Add-EmptyPlaceholder ([System.Windows.Forms.ListView]$Lv, [string]$Text
 $script:Sent = [System.Collections.Generic.List[string]]::new()
 $script:Fake = @{}
 $script:FakeError = $null
-function Get-CDSRP { @{ DataObject = $null } }
-function Send-Request { param([Parameter(ValueFromPipeline)]$In, $DataObject) process { $script:Sent.Add([string]$In); [PSCustomObject]@{ Error = $script:FakeError; Result = $script:Fake[[string]$In] } } }
+function Get-CDSRP { @{ Type = 'ScriptBlock'; PipeInfo = @{}; DataObject = @{ Parameters = $null } } }
+# A sent request is recorded as "<function> <name>=<value> ..." (parameters sorted by name), the same shape the checks below expect.
+function Send-Request
+{
+	param([Parameter(ValueFromPipeline)]$In, $Type, $PipeInfo, $DataObject, [switch]$NoExitOnError)
+	process
+	{
+		$Ps = @(if ($DataObject.Parameters) { $DataObject.Parameters.GetEnumerator() | Sort-Object Key | ForEach-Object { '{0}={1}' -f $_.Key, $_.Value } })
+		$script:Sent.Add((@([string]$In) + $Ps) -join ' ')
+		[PSCustomObject]@{ Error = $script:FakeError; Result = $script:Fake[[string]$In] }
+	}
+}
 
 . "$base\Scripts\GUI-Helpers.ps1"
 $script:DialogAnswer = $null
@@ -101,7 +111,7 @@ try
 	$script:ExclUi['Path'].Btn.PerformClick(); [System.Windows.Forms.Application]::DoEvents()
 	$script:Sent.Clear(); $script:DialogAnswer = '\\nas\backup\*'
 	$TsBtnExclAdd.PerformClick(); [System.Windows.Forms.Application]::DoEvents()
-	Check 'Add sent the add command for the typed UNC path, then reloaded' (($script:Sent[0] -eq "Set-CDExclusionPath -Path '\\nas\backup\*' -Add") -and ($script:Sent[1] -eq 'Get-CDExclusionPath')) ($script:Sent -join ' | ')
+	Check 'Add sent the add command for the typed UNC path, then reloaded' (($script:Sent[0] -eq 'Set-CDExclusionPath Add=True AllowBroad=True Path=\\nas\backup\*') -and ($script:Sent[1] -eq 'Get-CDExclusionPath')) ($script:Sent -join ' | ')
 	$script:Sent.Clear(); $script:DialogAnswer = 'relative\bad'
 	$TsBtnExclAdd.PerformClick(); [System.Windows.Forms.Application]::DoEvents()
 	Check 'Add with an invalid path sent nothing and warned' (($script:Sent.Count -eq 0) -and ($script:Warned -eq 'Invalid Path')) (($script:Sent -join ' | ') + ' warned=' + $script:Warned)
@@ -111,12 +121,12 @@ try
 	$Lv.Items[0].Selected = $true; $Lv.Items[0].Focused = $true
 	$script:Sent.Clear(); $script:DialogAnswer = 'C:\a\renamed'
 	Edit-ExclEntry 'Path'; [System.Windows.Forms.Application]::DoEvents()
-	Check 'Edit sent Add(new) THEN Remove(old) THEN reload' (($script:Sent[0] -eq "Set-CDExclusionPath -Path 'C:\a\renamed' -Add") -and ($script:Sent[1] -eq "Set-CDExclusionPath -Path 'C:\a\one' -Remove") -and ($script:Sent[2] -eq 'Get-CDExclusionPath')) ($script:Sent -join ' | ')
+	Check 'Edit sent Add(new) THEN Remove(old) THEN reload' (($script:Sent[0] -eq 'Set-CDExclusionPath Add=True Path=C:\a\renamed') -and ($script:Sent[1] -eq 'Set-CDExclusionPath Path=C:\a\one Remove=True') -and ($script:Sent[2] -eq 'Get-CDExclusionPath')) ($script:Sent -join ' | ')
 	$script:Sent.Clear(); $script:FakeError = 'server said no'
 	$Lv.Items[0].Selected = $true; $Lv.Items[0].Focused = $true
 	$script:DialogAnswer = 'C:\a\other'
 	Edit-ExclEntry 'Path'; [System.Windows.Forms.Application]::DoEvents()
-	Check 'Edit whose Add fails sends NO remove (old entry kept)' (($script:Sent.Count -eq 1) -and ($script:Sent[0] -like "*-Add")) ($script:Sent -join ' | ')
+	Check 'Edit whose Add fails sends NO remove (old entry kept)' (($script:Sent.Count -eq 1) -and ($script:Sent[0] -like '*Add=True*')) ($script:Sent -join ' | ')
 	Check 'status says the old entry was left as it was' ($StatusLabel.Text -like '*old entry left as it was*') $StatusLabel.Text
 	$script:FakeError = $null
 
@@ -127,7 +137,7 @@ try
 	$Lv.Items[0].Selected = $true; $Lv.Items[2].Selected = $true
 	$script:Sent.Clear()
 	$TsBtnExclRemove.PerformClick(); [System.Windows.Forms.Application]::DoEvents()
-	Check 'Remove Selected sent a remove for each selected entry, then reloaded' (($script:Sent[0] -eq "Set-CDExclusionPath -Path 'C:\r\one' -Remove") -and ($script:Sent[1] -eq "Set-CDExclusionPath -Path 'C:\r\three' -Remove") -and ($script:Sent[2] -eq 'Get-CDExclusionPath')) ($script:Sent -join ' | ')
+	Check 'Remove Selected sent a remove for each selected entry, then reloaded' (($script:Sent[0] -eq 'Set-CDExclusionPath Path=C:\r\one Remove=True') -and ($script:Sent[1] -eq 'Set-CDExclusionPath Path=C:\r\three Remove=True') -and ($script:Sent[2] -eq 'Get-CDExclusionPath')) ($script:Sent -join ' | ')
 
 	# ---- placeholder is never edited or removed ----
 	$script:Fake['Get-CDExclusionPath'] = $null

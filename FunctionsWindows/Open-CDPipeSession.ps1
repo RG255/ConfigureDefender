@@ -12,7 +12,10 @@ Function Open-CDPipeSession
 		until Close-CDPipeSession is called (e.g. when the GUI exits).
 
 		The elevated server imports the ConfigureDefender module so all
-		Set-CD* and Get-CD* functions are available on the server side.
+		Set-CD* and Get-CD* functions are available on the server side. The server also reads
+			RequestPolicy.psd1 from the module folder (see the user guide). An optional administrator-only
+			PipeOptions.psd1 under the common application data folder (ConfigureDefender subfolder) can set
+			MaxMessageSize.
 
 		.PARAMETER ModuleVersion
 		Version of the ConfigureDefender module to load in the elevated server. Leave empty (the default) to
@@ -80,6 +83,24 @@ Function Open-CDPipeSession
 				Name    = 'ConfigureDefender'
 				Version = $Private:CDVer
 				Path    = $Private:CDPsd1
+			}
+		}
+
+		$OptionsPath = Join-Path -Path ([Environment]::GetFolderPath('CommonApplicationData')) -ChildPath 'ConfigureDefender\PipeOptions.psd1'
+		# Optional machine-wide options file; only MaxMessageSize is read. NamedPipe checks that the file is admin-only and ignores
+		# the value (with a warning) otherwise. No file = NamedPipe's default limit.
+		if (Test-Path -LiteralPath $OptionsPath -PathType Leaf)
+		{
+			try
+			{
+				$Stored  = Import-PowerShellDataFile -LiteralPath $OptionsPath -ErrorAction Stop
+				$MaxSize = Resolve-PipeMaxMessageSize -Value $Stored['MaxMessageSize'] -OptionsPath $OptionsPath
+				if ($MaxSize) { $PipeOptions['MaxMessageSize'] = $MaxSize }
+			}
+			catch
+			{
+				Write-Warning ('ConfigureDefender: the pipe options file could not be read, so the default limits apply: ' + $_.Exception.Message)
+				Write-MyCatchAudit -Source 'Open-CDPipeSession: reading the pipe options file' -ErrorRecord $_
 			}
 		}
 

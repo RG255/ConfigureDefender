@@ -87,8 +87,7 @@ $TsBtnCFAdd.Add_Click({
 			try
 			{
 				$SRP     = Get-CDSRP
-				$Escaped = ConvertTo-CDEscapedArg $F
-				$SRP.DataObject = "Set-CDControlledFolder -Folder '$Escaped' -Add" | Send-Request @SRP
+				$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDControlledFolder' -Parameters @{ Folder = [string]$F; Add = $true }
 				if ($SRP.DataObject.Error)
 				{ $StatusLabel.Text = "Error: $($SRP.DataObject.Error)" }
 				else
@@ -109,8 +108,7 @@ $TsBtnCFRemove.Add_Click({
 			foreach ($Li in $Selected)
 			{
 				$F       = $Li.Text
-				$Escaped = ConvertTo-CDEscapedArg $F
-				$SRP.DataObject = "Set-CDControlledFolder -Folder '$Escaped' -Remove" | Send-Request @SRP
+				$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDControlledFolder' -Parameters @{ Folder = [string]$F; Remove = $true }
 				if ($SRP.DataObject.Error)
 				{ $ErrCount++; $StatusLabel.Text = "Error: $($SRP.DataObject.Error)" }
 				else
@@ -209,7 +207,7 @@ $TsBtnAppsRefresh.Add_Click({
 		try
 		{
 			$SRP = Get-CDSRP
-			$SRP.DataObject = 'Get-CDAllowedApplication' | Send-Request @SRP
+			$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Get-CDAllowedApplication'
 			if ($SRP.DataObject.Error)
 			{ $StatusLabel.Text = "Error: $($SRP.DataObject.Error)"; return }
 			$script:AllowedAppsCache = @($SRP.DataObject.Result)
@@ -285,8 +283,7 @@ $TsBtnAppsAdd.Add_Click({
 			try
 			{
 				$SRP     = Get-CDSRP
-				$Escaped = ConvertTo-CDEscapedArg $A
-				$SRP.DataObject = "Set-CDAllowedApplication -Path '$Escaped' -Add -Force" | Send-Request @SRP
+				$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDAllowedApplication' -Parameters @{ Path = [string]$A; Add = $true; Force = $true }
 				if ($SRP.DataObject.Error)
 				{ $StatusLabel.Text = "Error: $($SRP.DataObject.Error)" }
 				else
@@ -307,13 +304,11 @@ $LvApps.Add_DoubleClick({
 			try
 			{
 				$SRP    = Get-CDSRP
-				$EscOld = ConvertTo-CDEscapedArg $OldPath
-				$EscNew = ConvertTo-CDEscapedArg $NewPath
 				# Add the new entry FIRST: if it fails the original is untouched. Removing first lost the
 				# original whenever the add then failed.
-				$SRP.DataObject = "Set-CDAllowedApplication -Path '$EscNew' -Add -Force" | Send-Request @SRP
+				$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDAllowedApplication' -Parameters @{ Path = [string]$NewPath; Add = $true; Force = $true }
 				if ($SRP.DataObject.Error) { $StatusLabel.Text = "Error adding new entry (old entry left as it was): $($SRP.DataObject.Error)"; return }
-				$SRP.DataObject = "Set-CDAllowedApplication -Path '$EscOld' -Remove" | Send-Request @SRP
+				$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDAllowedApplication' -Parameters @{ Path = [string]$OldPath; Remove = $true }
 				if ($SRP.DataObject.Error) { $StatusLabel.Text = "New entry added, but the old one could not be removed: $($SRP.DataObject.Error)" }
 				$TsBtnAppsRefresh.PerformClick()
 			}
@@ -332,8 +327,7 @@ $TsBtnAppsRemove.Add_Click({
 			foreach ($Li in $Selected)
 			{
 				$A       = $Li.SubItems[1].Text
-				$Escaped = ConvertTo-CDEscapedArg $A
-				$SRP.DataObject = "Set-CDAllowedApplication -Path '$Escaped' -Remove" | Send-Request @SRP
+				$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDAllowedApplication' -Parameters @{ Path = [string]$A; Remove = $true }
 				if ($SRP.DataObject.Error)
 				{ $ErrCount++; $StatusLabel.Text = "Error: $($SRP.DataObject.Error)" }
 				else
@@ -360,8 +354,7 @@ $TsBtnAppsRemoveMissing.Add_Click({
 			$ErrCount = 0
 			foreach ($A in $Missing)
 			{
-				$Escaped = ConvertTo-CDEscapedArg $A
-				$SRP.DataObject = "Set-CDAllowedApplication -Path '$Escaped' -Remove" | Send-Request @SRP
+				$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDAllowedApplication' -Parameters @{ Path = [string]$A; Remove = $true }
 				if ($SRP.DataObject.Error)
 				{ $ErrCount++; $StatusLabel.Text = "Error: $($SRP.DataObject.Error)" }
 				else

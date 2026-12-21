@@ -29,7 +29,7 @@ $ThreatActionHandler = {
 		foreach ($Li in $Selected)
 		{
 			$Level = $Li.Tag
-			$SRP.DataObject = "Set-CDThreatAction -Level '$Level' -Action '$Action'" | Send-Request @SRP
+			$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDThreatAction' -Parameters @{ Level = [string]$Level; Action = [string]$Action }
 			if ($SRP.DataObject.Error)
 			{ $ErrCount++; $StatusLabel.Text = "Error on $Level : $($SRP.DataObject.Error)" }
 			else
@@ -284,8 +284,7 @@ $TsBtnEvAdd.Add_Click({
 				try
 				{
 					$SRP     = Get-CDSRP
-					$Escaped = ConvertTo-CDEscapedArg $PathToAdd
-					$SRP.DataObject = "Set-CDASRExclusion -Path '$Escaped' -Add" | Send-Request @SRP
+					$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDASRExclusion' -Parameters @{ Path = [string]$PathToAdd; Add = $true }
 					if ($SRP.DataObject.Error)
 					{ $StatusLabel.Text = "Error: $($SRP.DataObject.Error)" }
 					else
@@ -309,8 +308,7 @@ $TsBtnEvAdd.Add_Click({
 				{
 					$SRP     = Get-CDSRP
 					if (-not (Confirm-AllowedAppPath $ProcName)) { $StatusLabel.Text = 'Not added: the path was refused or not confirmed.'; return }
-					$Escaped = ConvertTo-CDEscapedArg $ProcName
-					$SRP.DataObject = "Set-CDAllowedApplication -Path '$Escaped' -Add -Force" | Send-Request @SRP
+					$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDAllowedApplication' -Parameters @{ Path = [string]$ProcName; Add = $true; Force = $true }
 					if ($SRP.DataObject.Error)
 					{ $StatusLabel.Text = "Error: $($SRP.DataObject.Error)" }
 					else
@@ -621,7 +619,7 @@ function Invoke-SacLoggingOff
 	try
 	{
 		$SRP = Get-CDSRP
-		$SRP.DataObject = 'Set-CDCIVerbose -Disable' | Send-Request @SRP
+		$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDCIVerbose' -Parameters @{ Disable = $true }
 		$Err = [string]$SRP.DataObject.Error
 		if ([string]::IsNullOrWhiteSpace($Err)) { $Ok = $true } else { $Why = $Err }
 	}
@@ -684,7 +682,7 @@ $TsBtnLogAllows.Add_CheckedChanged({
 			try
 			{
 				$SRP = Get-CDSRP
-				$SRP.DataObject = "Set-CDCIVerbose -WatchdogMinutes $LAMins" | Send-Request @SRP
+				$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDCIVerbose' -Parameters @{ WatchdogMinutes = [int]$LAMins }
 				if ($SRP.DataObject.Error) { throw $SRP.DataObject.Error }
 				if ($LAMins -gt 0)
 				{
@@ -703,7 +701,7 @@ $TsBtnLogAllows.Add_CheckedChanged({
 							if ($TsBtnLogAllows.Checked -and -not $script:LogAllowsManual)
 							{
 								$s = Get-CDSendRequestParam
-								if ($s) { try { $s.DataObject = 'Set-CDCIVerbose -Disable' | Send-Request @s } catch { Write-MyCatchAudit -Source 'GUI-Tab-ThreatEvents: turn SAC allow logging off on close' -ErrorRecord $_ } }
+								if ($s) { try { $s.DataObject = Invoke-CDRequest -SRP $s -Function 'Set-CDCIVerbose' -Parameters @{ Disable = $true } } catch { Write-MyCatchAudit -Source 'GUI-Tab-ThreatEvents: turn SAC allow logging off on close' -ErrorRecord $_ } }
 							}
 						})
 					$script:LogAllowsCloseHooked = $true

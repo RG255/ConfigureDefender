@@ -42,6 +42,7 @@ Function Set-CDCIVerbose
 	(
 		[switch]$Disable,
 
+		[ValidateRange(0, 1440)]
 		[int]$WatchdogMinutes = 0
 	)
 

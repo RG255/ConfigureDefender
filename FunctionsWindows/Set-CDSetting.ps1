@@ -17,7 +17,7 @@ Function Set-CDSetting
 
 		.PARAMETER Value
 		The value to set. Pass $true/$false for Bool settings, an integer for Enum
-		or Int settings.
+		or Int settings. Anything else is refused before it reaches Defender.
 	#>
 	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
 		Justification = 'Set-CDSetting writes a single Defender preference - state change is the explicit purpose of this function.')]
@@ -47,6 +47,9 @@ Function Set-CDSetting
 		# strings '$true' / 'true' - turn them into real booleans. Other values (integers, enums) pass through.
 		if ($Value -is [string] -and $Value -match '^\s*\$?(true|false)\s*$')
 		{ $Value = ($Matches[1] -eq 'true') }
+		# Defender settings are booleans or whole numbers; refuse anything else before it reaches Set-MpPreference.
+		if ($Value -isnot [bool] -and $Value -isnot [int] -and $Value -isnot [long] -and $Value -isnot [uint32] -and $Value -isnot [byte])
+		{ throw "Not set: the value for $Name must be True, False or a whole number." }
 		$Params = @{ $Name = $Value }
 		# -ErrorAction Stop: Set-MpPreference failures can be non-terminating, which the catch would never
 		# see, and the audit entry below would then report a change that never happened.

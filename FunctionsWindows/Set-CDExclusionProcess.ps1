@@ -10,6 +10,7 @@ Function Set-CDExclusionProcess
 		Each successful change is recorded in the Application event log (source ConfigureDefender, event 4002 (process exclusion added or removed)) with the names or paths involved, never a secret.
 		Process exclusions exempt a named process from all Defender real-time scanning.
 		The value can be a process name (e.g. 'myapp.exe') or a full path.
+		A general interpreter or shell (powershell.exe, pwsh.exe, cmd.exe, wscript.exe, ...; see Test-CDBroadExclusionPath), by name or by any path, is BROAD and is refused on Add unless -AllowBroad is given.
 
 		.PARAMETER Process
 		The process name or full path to add or remove.
@@ -19,6 +20,9 @@ Function Set-CDExclusionProcess
 
 		.PARAMETER Remove
 		Remove the process from the exclusion list.
+
+		.PARAMETER AllowBroad
+		Add even when the entry is BROAD (see Test-CDBroadExclusionPath). Without it a broad entry is refused. Add only: not valid with -Remove.
 	#>
 	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
 		Justification = 'Set-CDExclusionProcess writes a process exclusion - state change is the explicit purpose of this function.')]
@@ -26,31 +30,41 @@ Function Set-CDExclusionProcess
 	param
 	(
 		[Parameter(Mandatory)]
+		[ValidatePattern('^[^\x00-\x1F]{1,32767}\z')]
 		[string]$Process,
 
 		[Parameter(ParameterSetName = 'Add')]
 		[switch]$Add,
 
 		[Parameter(ParameterSetName = 'Remove')]
-		[switch]$Remove
+		[switch]$Remove,
+
+		[Parameter(ParameterSetName = 'Add')]
+		[switch]$AllowBroad
 	)
 
 	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 
-	$Verb = 'added'
+	$Verb  = 'added'
+	$Broad = $false
 	try
 	{
 		switch ($PSCmdlet.ParameterSetName)
 		{
-			'Add'    { Add-MpPreference    -ExclusionProcess $Process }
+			'Add'
+			{
+				$Broad = Assert-CDExclusionPath -Path $Process -Kind Process -AllowBroad:$AllowBroad
+				if ($Broad) { Write-Warning "Broad exclusion: process '$Process' is a general interpreter or shell." }
+				Add-MpPreference -ExclusionProcess $Process
+			}
 			'Remove' { $Verb = 'removed'; Remove-MpPreference -ExclusionProcess $Process }
 		}
 	}
 	catch
 	{
-		Write-MyCatchAudit -Source 'Set-CDExclusionProcess: writing process exclusion' -ErrorRecord $_
+		if ($_.Exception.Message -notlike 'Not added:*') { Write-MyCatchAudit -Source 'Set-CDExclusionProcess: writing process exclusion' -ErrorRecord $_ }
 		throw
 	}
 
-	Write-CDAuditEvent -EventId 4002 -Message ("Defender process exclusion {0}: {1}" -f $Verb, $Process)
+	Write-CDAuditEvent -EventId 4002 -Message ("Defender process exclusion {0}: {1}{2}" -f $Verb, $Process, $(if ($Broad) { ' (BROAD)' } else { '' }))
 }
