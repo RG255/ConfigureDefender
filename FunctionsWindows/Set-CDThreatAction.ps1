@@ -25,7 +25,7 @@ Function Set-CDThreatAction
 		[string]$Level,
 
 		[Parameter(Mandatory)]
-		[ValidateSet('Clean', 'Quarantine', 'Remove', 'Allow', 'UserDefined', 'NoAction', 'Block')]
+		[ValidateSet('Default', 'Clean', 'Quarantine', 'Remove', 'Allow', 'UserDefined', 'NoAction', 'Block')]
 		[string]$Action
 	)
 
@@ -41,17 +41,17 @@ Function Set-CDThreatAction
 			Unknown  = 'UnknownThreatDefaultAction'
 		}
 
-		# Set-MpPreference's -XxxThreatDefaultAction parameters are a real enum keyed by NAME
-		# (Clean, Quarantine, Remove, Allow, UserDefined, NoAction, Block, None) - $Action already
-		# matches those names via ValidateSet above, so pass it straight through. A prior numeric
-		# translation here (Clean=0, NoAction=9, ...) was wrong - the enum does not accept those
-		# integers, so every call failed with a ParameterArgumentTransformationError.
-		$Params = @{ $PropertyMap[$Level] = $Action }
-		Set-MpPreference @Params
+		# Set-MpPreference's -XxxThreatDefaultAction parameters take the action NAME ($Action already matches those names via
+		# ValidateSet above). The number used for the read-back comes from the shared table, the same one Get-CDThreatAction reads.
+		$Prop = $PropertyMap[$Level]
+		$Want = [int](Get-CDThreatActionValue)[$Action]
+		$Params = @{ $Prop = $Action }
+		Set-MpPreference @Params -ErrorAction Stop
+		Confirm-CDChange -Description "$Level-severity default action set to $Action" -Check { [int](Get-MpPreference -ErrorAction Stop).$Prop -eq $Want }
 	}
 	catch
 	{
-		Write-MyCatchAudit -Source 'Set-CDThreatAction: writing threat-action preference' -ErrorRecord $_
+		if ($_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDThreatAction: writing threat-action preference' -ErrorRecord $_ }
 		throw
 	}
 

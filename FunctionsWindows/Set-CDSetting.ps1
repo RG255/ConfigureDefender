@@ -50,6 +50,10 @@ Function Set-CDSetting
 		# Defender settings are booleans or whole numbers; refuse anything else before it reaches Set-MpPreference.
 		if ($Value -isnot [bool] -and $Value -isnot [int] -and $Value -isnot [long] -and $Value -isnot [uint32] -and $Value -isnot [byte])
 		{ throw "Not set: the value for $Name must be True, False or a whole number." }
+		# Turning protection OFF is confirmed here, in the elevated process (default No; declined or timed out = refused).
+		$Risk = Get-CDRiskyChange -Name $Name -Value $Value
+		if ($Risk -and -not (Confirm-CDElevatedAction -Title 'ConfigureDefender - turn protection off' -Message ("Turn off {0} in Microsoft Defender?`r`n`r`nSetting: {1} = {2}`r`n`r`nChoose No unless you asked for this just now." -f $Risk, $Name, $Value)))
+		{ $KnownCause = $true; throw "Not set: $Risk was not switched off because the confirmation in the elevated session was declined or timed out." }
 		$Params = @{ $Name = $Value }
 		# -ErrorAction Stop: Set-MpPreference failures can be non-terminating, which the catch would never
 		# see, and the audit entry below would then report a change that never happened.

@@ -22,7 +22,7 @@ Function Test-CDBroadExclusionPath
 		Folders below those (C:\Windows\Temp, C:\Users\Name\Downloads, C:\Temp\*.tmp, a named program folder) are NOT broad.
 
 		-Kind Extension: an executable or script file type ($BroadExtensions below), with or without a leading dot or wildcard,
-		or an empty / wildcard-only extension.
+		or an empty, whitespace-only or wildcard-only extension.
 
 		-Kind Process: a general interpreter or shell ($BroadProcesses below) by name or by any path, or a wildcard-only name.
 
@@ -33,7 +33,7 @@ Function Test-CDBroadExclusionPath
 		The exclusion as typed (a path, an extension or a process name or path, depending on -Kind).
 
 		.PARAMETER Kind
-		Path (default), Extension or Process.
+		Path (default), Extension, Process or IpAddress.
 
 		.OUTPUTS
 		System.Boolean
@@ -43,7 +43,7 @@ Function Test-CDBroadExclusionPath
 	param
 	(
 		[AllowEmptyString()][AllowNull()][string]$Path,
-		[ValidateSet('Path', 'Extension', 'Process')][string]$Kind = 'Path'
+		[ValidateSet('Path', 'Extension', 'Process', 'IpAddress')][string]$Kind = 'Path'
 	)
 
 	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
@@ -54,18 +54,33 @@ Function Test-CDBroadExclusionPath
 
 	try
 	{
-		if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+		if ([string]::IsNullOrWhiteSpace($Path)) { return ($Kind -ne 'Path') }
+
+		if ($Kind -eq 'IpAddress')
+		{
+			$Ip = $Path.Trim(); $Prefix = $null
+			if ($Ip -match '^(.+)/(\d{1,3})$') { $Ip = $Matches[1]; $Prefix = [int]$Matches[2] }
+			$Addr = $null
+			if (-not [System.Net.IPAddress]::TryParse($Ip, [ref]$Addr)) { return $true }   # not an address at all: never harmless
+			if ($Addr.Equals([System.Net.IPAddress]::Any) -or $Addr.Equals([System.Net.IPAddress]::IPv6Any)) { return $true }
+			if ($null -ne $Prefix) { return ($Prefix -lt $(if ($Addr.AddressFamily -eq 'InterNetwork') { 8 } else { 16 })) }
+			return $false
+		}
 
 		if ($Kind -eq 'Extension')
 		{
 			$E = ($Path.Trim() -replace '^[\s*.]+', '').ToLowerInvariant()
-			return ($E -eq '' -or $E -in $BroadExtensions)
+			return ($E -eq '' -or $E -match '[*?]' -or $E -in $BroadExtensions)
 		}
 		if ($Kind -eq 'Process')
 		{
 			$Leaf = (($Path.Trim() -split '[\\/]') | Where-Object { $_ -ne '' } | Select-Object -Last 1)
 			if (-not $Leaf) { return $false }
-			return ($Leaf -match '^[*?]+$' -or $Leaf.ToLowerInvariant() -in $BroadProcesses)
+			# Any wildcard in the name is broad; the folder part (if any) is judged by the Path rules.
+			if ($Leaf -match '[*?]') { return $true }
+			$Sep = $Path.LastIndexOfAny([char[]]'\/')
+			if ($Sep -gt 0 -and (Test-CDBroadExclusionPath -Path $Path.Substring(0, $Sep) -Kind Path)) { return $true }
+			return ($Leaf.ToLowerInvariant() -in $BroadProcesses)
 		}
 
 		# --- Path ---
@@ -106,6 +121,7 @@ Function Test-CDBroadExclusionPath
 	catch
 	{
 		Write-MyCatchAudit -Source 'Test-CDBroadExclusionPath: judging how broad an exclusion is' -ErrorRecord $_
-		return $false
+		# Fail closed: when the judgement itself fails, treat the entry as broad.
+		return $true
 	}
 }

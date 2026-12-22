@@ -3,27 +3,31 @@ Function Assert-CDExclusionPath
 {
 	<#
 		.SYNOPSIS
-		Throws when an exclusion may not be ADDED; returns True when it is broad but allowed.
+		Throws when an exclusion may not be ADDED; returns True when it is broad but allowed and confirmed.
 
 		.DESCRIPTION
-		Internal helper: the one add-time rule behind Set-CDExclusionPath, Set-CDASRExclusion, Set-CDExclusionExtension and
-		Set-CDExclusionProcess. Remove never calls it, so an entry that is already in the list can always be taken out.
+		Internal helper: the one add-time rule behind Set-CDExclusionPath, Set-CDASRExclusion, Set-CDExclusionExtension,
+		Set-CDExclusionProcess and Set-CDExclusionIpAddress. Remove never calls it, so an entry that is already in the list can
+		always be taken out.
 
-		For -Kind Path it refuses an empty or whitespace path, a path with any of < > " | or a control character, and a path over
-		the Windows extended-path maximum (32767 characters).
+		For every kind it refuses an empty or whitespace-only value. For -Kind Path it also refuses a path with any of < > " | or a
+		control character, and a path over the Windows extended-path maximum (32767 characters). For -Kind IpAddress it refuses a
+		value that is not an IPv4 / IPv6 address or CIDR range.
 
 		For every kind it refuses a BROAD entry (Test-CDBroadExclusionPath) unless -AllowBroad is given. The refusal message
-		starts with 'Not added:' and names the switch; callers do not record it as a fault. With -AllowBroad the function returns
-		True so the caller can warn and mark the audit event.
+		starts with 'Not added:' and names the switch; callers do not record it as a fault. With -AllowBroad the user is asked
+		Yes / No in a dialog shown by THIS (elevated) process (Confirm-CDElevatedAction, default No, refused on No or timeout), so a
+		process that takes over an open session cannot answer for the user. On Yes the function returns True so the caller can warn
+		and mark the audit event.
 
 		.PARAMETER Path
-		The exclusion as sent (a path, an extension or a process name or path, depending on -Kind).
+		The exclusion as sent (a path, an extension, a process name or path, or an IP address, depending on -Kind).
 
 		.PARAMETER Kind
-		Path (default), Extension or Process.
+		Path (default), Extension, Process or IpAddress.
 
 		.PARAMETER AllowBroad
-		Accept a broad entry.
+		Accept a broad entry (after the confirmation).
 
 		.OUTPUTS
 		System.Boolean
@@ -36,7 +40,7 @@ Function Assert-CDExclusionPath
 		[AllowEmptyString()]
 		[string]$Path,
 
-		[ValidateSet('Path', 'Extension', 'Process')]
+		[ValidateSet('Path', 'Extension', 'Process', 'IpAddress')]
 		[string]$Kind = 'Path',
 
 		[switch]$AllowBroad
@@ -46,17 +50,27 @@ Function Assert-CDExclusionPath
 
 	try
 	{
+		if ([string]::IsNullOrWhiteSpace($Path)) { throw "Not added: the $($Kind.ToLowerInvariant()) cannot be empty or only spaces." }
 		if ($Kind -eq 'Path')
 		{
-			if ([string]::IsNullOrWhiteSpace($Path)) { throw 'Path cannot be empty' }
 			if ($Path -match '[<>"|\x00-\x1F]') { throw 'Invalid characters in path' }
 			if ($Path.Length -gt 32767) { throw 'Path exceeds the Windows extended-path maximum length (32767 characters)' }
+		}
+		if ($Kind -eq 'IpAddress')
+		{
+			$Ip = $Path.Trim(); $Prefix = $null; $Addr = $null
+			if ($Ip -match '^(.+)/(\d{1,3})$') { $Ip = $Matches[1]; $Prefix = [int]$Matches[2] }
+			$Valid = [System.Net.IPAddress]::TryParse($Ip, [ref]$Addr)
+			if ($Valid -and $null -ne $Prefix) { $Valid = ($Prefix -le $(if ($Addr.AddressFamily -eq 'InterNetwork') { 32 } else { 128 })) }
+			if (-not $Valid) { throw "Not added: '$Path' is not an IP address or CIDR range (for example 192.168.1.1 or 10.0.0.0/8)." }
 		}
 		$Broad = Test-CDBroadExclusionPath -Path $Path -Kind $Kind
 		if ($Broad -and -not $AllowBroad)
 		{
-			throw "Not added: '$Path' is a broad $($Kind.ToLowerInvariant()) exclusion (a whole drive or share, a core system folder, a wide wildcard, an executable or script file type, or a general interpreter) and would exempt a large part of the system from Defender scanning. Add -AllowBroad to add it anyway."
+			throw "Not added: '$Path' is a broad $($Kind.ToLowerInvariant()) exclusion (a whole drive or share, a core system folder, a wide wildcard, an executable or script file type, a general interpreter or a very wide address range) and would exempt a large part of the system from Defender scanning. Add -AllowBroad to add it anyway."
 		}
+		if ($Broad -and -not (Confirm-CDElevatedAction -Title 'ConfigureDefender - broad exclusion' -Message ("Add this BROAD {0} exclusion to Microsoft Defender?`r`n`r`n{1}`r`n`r`nIt would exempt a large part of the system from scanning. Choose No unless you asked for this just now." -f $Kind.ToLowerInvariant(), $Path)))
+		{ throw "Not added: the broad $($Kind.ToLowerInvariant()) exclusion '$Path' was not confirmed in the elevated session (declined or timed out)." }
 		return $Broad
 	}
 	catch

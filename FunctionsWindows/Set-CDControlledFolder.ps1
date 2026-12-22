@@ -39,15 +39,26 @@ Function Set-CDControlledFolder
 	$Verb = 'added'
 	try
 	{
+		Assert-CDSwitchTrue -Bound $PSBoundParameters -Name 'Add', 'Remove'
 		switch ($PSCmdlet.ParameterSetName)
 		{
-			'Add'    { Add-MpPreference    -ControlledFolderAccessProtectedFolders $Folder }
-			'Remove' { $Verb = 'removed'; Remove-MpPreference -ControlledFolderAccessProtectedFolders $Folder }
+			'Add'
+			{
+				if ([string]::IsNullOrWhiteSpace($Folder)) { throw 'Not added: the folder cannot be empty or only spaces.' }
+				Add-MpPreference -ControlledFolderAccessProtectedFolders $Folder
+				Confirm-CDChange -Description "protected folder '$Folder' added" -Check { Test-CDPreferenceEntry -Property ControlledFolderAccessProtectedFolders -Value $Folder -Present $true }
+			}
+			'Remove'
+			{
+				$Verb = 'removed'
+				Remove-MpPreference -ControlledFolderAccessProtectedFolders $Folder
+				Confirm-CDChange -Description "protected folder '$Folder' removed" -Check { Test-CDPreferenceEntry -Property ControlledFolderAccessProtectedFolders -Value $Folder -Present $false }
+			}
 		}
 	}
 	catch
 	{
-		Write-MyCatchAudit -Source 'Set-CDControlledFolder: writing protected-folder entry' -ErrorRecord $_
+		if ($_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDControlledFolder: writing protected-folder entry' -ErrorRecord $_ }
 		throw
 	}
 

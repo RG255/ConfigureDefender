@@ -38,14 +38,20 @@ Function Get-CDThreatDetection
 		}
 
 		$CategoryMap = @{
-			0  = 'Invalid';             1  = 'Adware';              2  = 'Spyware'
-			3  = 'PasswordStealer';     4  = 'TrojanDownloader';    5  = 'Worm'
-			6  = 'Backdoor';            7  = 'RemoteAccessTrojan';  8  = 'Trojan'
-			9  = 'EmailFlooder';        10 = 'Keylogger';           11 = 'Dialer'
-			12 = 'MonitoringSoftware';  13 = 'BrowserModifier';     14 = 'Cookie'
-			15 = 'BrowserPlugin';       19 = 'JokeProgram';         25 = 'PotentiallyUnwanted'
-			28 = 'Exploit';             32 = 'Tool';                38 = 'Virus'
-			42 = 'Behavior';            43 = 'VulnerabilityExploit'; 47 = 'Ransomware'
+			# Microsoft's MPTHREAT_CATEGORY values
+			0  = 'Invalid';              1  = 'Adware';               2  = 'Spyware';             3  = 'PasswordStealer'
+			4  = 'TrojanDownloader';     5  = 'Worm';                 6  = 'Backdoor';            7  = 'RemoteAccessTrojan'
+			8  = 'Trojan';               9  = 'EmailFlooder';         10 = 'Keylogger';           11 = 'Dialer'
+			12 = 'MonitoringSoftware';   13 = 'BrowserModifier';      14 = 'Cookie';              15 = 'BrowserPlugin'
+			16 = 'AolExploit';           17 = 'Nuker';                18 = 'SecurityDisabler';    19 = 'JokeProgram'
+			20 = 'HostileActiveXControl'; 21 = 'SoftwareBundler';     22 = 'StealthNotifier';     23 = 'SettingsModifier'
+			24 = 'Toolbar';              25 = 'RemoteControlSoftware'; 26 = 'TrojanFtp';          27 = 'PotentiallyUnwantedSoftware'
+			28 = 'IcqExploit';           29 = 'TrojanTelnet';         30 = 'Exploit';             31 = 'FilesharingProgram'
+			32 = 'MalwareCreationTool';  33 = 'RemoteControlSoftware'; 34 = 'Tool';               36 = 'TrojanDenialOfService'
+			37 = 'TrojanDropper';        38 = 'TrojanMassMailer';     39 = 'TrojanMonitoringSoftware'; 40 = 'TrojanProxy'
+			42 = 'Virus';                43 = 'Known';                44 = 'Unknown';             45 = 'SPP'
+			46 = 'Behavior';             47 = 'Vulnerability';        48 = 'Policy';              49 = 'EnterpriseUnwantedSoftware'
+			50 = 'Ransom';               51 = 'AsrRule'
 		}
 
 		$SourceMap = @{
@@ -75,13 +81,16 @@ Function Get-CDThreatDetection
 
 		# Build lookup from Get-MpThreat - name, severity, category per ThreatID
 		$ThreatInfo = @{}
-		Get-MpThreat -ErrorAction SilentlyContinue | ForEach-Object {
+		try { $Threats = @(Get-MpThreat -ErrorAction Stop) }
+		catch { $Threats = @(); Write-Warning ('Threat names could not be read, so detections show their ID only: ' + $_.Exception.Message); Write-MyCatchAudit -Source 'Get-CDThreatDetection: reading threat names' -ErrorRecord $_ }
+		$Threats | ForEach-Object {
 			# [Int64], not [int]: Defender threat IDs are unsigned 32-bit and routinely exceed [int]::MaxValue
 			# (e.g. 2147725502), so an [int] cast threw and lost the whole detection list.
 			$ThreatInfo[[Int64]$_.ThreatID] = $_
 		}
 
-		$Detections = @(Get-MpThreatDetection -ErrorAction SilentlyContinue)
+		# A failed read must not look like "no detections": let it throw (the catch below audits it and the GUI shows the error).
+		$Detections = @(Get-MpThreatDetection -ErrorAction Stop)
 
 		if ($Since)
 		{ $Detections = $Detections | Where-Object { $_.InitialDetectionTime -ge $Since } }

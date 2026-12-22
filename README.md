@@ -4,7 +4,7 @@ A PowerShell module for managing Microsoft Defender configuration on Windows 10/
 
 ## Features
 
-- View and toggle all 16 Attack Surface Reduction (ASR) rules
+- View and toggle all 17 Attack Surface Reduction (ASR) rules
 - Manage ASR, path, process, extension, and IP exclusions
 - Manage Controlled Folder Access protected folders and allowed applications
 - Configure Network Protection, cloud protection, and scanning settings
@@ -15,20 +15,20 @@ A PowerShell module for managing Microsoft Defender configuration on Windows 10/
 - WinForms GUI front-end - no PowerShell experience required
 - Write operations routed through a persistent elevated NamedPipe server (single UAC prompt per session)
 - Every change the module makes to Defender is recorded in the Application event log (source `ConfigureDefender`, events 4001-4009)
-- Safety checks in the GUI: Rm Missing lists the entries and asks first; a broad exclusion (a whole drive or share, a core system folder, a wide wildcard, an executable or script file type, a general interpreter or shell) asks first, and the elevated server refuses it unless `-AllowBroad` is given
+- Safety checks in the GUI: Rm Missing lists the entries and asks first; a broad exclusion (a whole drive or share, a core system folder, a wide wildcard, an executable or script file type, a general interpreter or shell) asks first, and the elevated server refuses it unless `-AllowBroad` is given and then asks Yes / No itself (default No), as it does before turning protection off; every change is read back from Defender before it is reported as done
 
 ## Requirements
 
 - Windows 10 / Windows 11
 - Windows PowerShell 5.1
-- [NamedPipe module v0.21](https://github.com/RG255/NamedPipe) (ConfigureDefender 0.6 is pinned to exactly this version)
+- [NamedPipe module v0.22](https://github.com/RG255/NamedPipe) (ConfigureDefender 0.6 is pinned to exactly this version)
 
 ## Installation
 
 1. Install the NamedPipe module (required dependency).
-2. Copy the `ConfigureDefender\0.6` folder to a path in `$env:PSModulePath`, e.g.:
+2. Copy the `ConfigureDefender\0.6` folder to the all-users module folder, which only administrators can write to (NamedPipe refuses to start the elevated session from a folder that ordinary users can write to, such as Documents):
    ```
-   %USERPROFILE%\Documents\WindowsPowerShell\Modules\ConfigureDefender\0.6\
+   C:\Program Files\WindowsPowerShell\Modules\ConfigureDefender\0.6\
    ```
 3. Import and launch:
    ```powershell
@@ -69,7 +69,7 @@ Close-CDPipeSession
 
 ### Request policy
 
-Elevated actions are sent to the elevated server as function calls (a function name plus parameters as data, never script text), and the module ships a `RequestPolicy.psd1` that lists the functions the server may call. It ships in `Mode = 'Enforce'`: a request outside the policy is refused and logged (event 4515, source `NamedPipe`) to the Application log. Switch it to `Audit` (log only, nothing blocked) to find out what a new action needs. See "Request policy" in [Docs/USERGUIDE.md](Docs/USERGUIDE.md).
+Elevated actions are sent to the elevated server as function calls (a function name plus parameters as data, never script text), and the module ships a `RequestPolicy.psd1` that lists the functions the server may call. It ships in `Mode = 'Enforce'`: a request outside the policy is refused and logged (event 4515, source `NamedPipe`) to the Application log. Switch it to `Audit` (log only, nothing blocked) to find out what a new action needs. The elevated session is refused (before any UAC prompt) if `RequestPolicy.psd1` is missing from the module folder. See "Request policy" in [Docs/USERGUIDE.md](Docs/USERGUIDE.md).
 
 ## Documentation
 

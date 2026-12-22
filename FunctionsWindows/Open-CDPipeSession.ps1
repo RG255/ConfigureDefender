@@ -16,6 +16,7 @@ Function Open-CDPipeSession
 			RequestPolicy.psd1 from the module folder (see the user guide). An optional administrator-only
 			PipeOptions.psd1 under the common application data folder (ConfigureDefender subfolder) can set
 			MaxMessageSize.
+			The session is refused, before any UAC prompt, when RequestPolicy.psd1 is missing from the module folder (without it the elevated server would run unrestricted).
 
 		.PARAMETER ModuleVersion
 		Version of the ConfigureDefender module to load in the elevated server. Leave empty (the default) to
@@ -71,14 +72,23 @@ Function Open-CDPipeSession
 		throw 'Open-CDPipeSession: cannot determine the ConfigureDefender version to load on the elevated server. Call it as a module function, or pass -ModuleVersion explicitly.'
 	}
 
+	# Preflight, before any UAC prompt: NamedPipe starts the elevated server with NO request restrictions when the module's own
+	# RequestPolicy.psd1 is missing, so refuse to open the session at all. (A refusal is not a fault: not audited.)
+	$Private:PolicyBase = if ($Private:CDPsd1) { Split-Path -Parent $Private:CDPsd1 } else { (Get-Module -ListAvailable -Name ConfigureDefender | Where-Object { [string]$_.Version -eq $Private:CDVer } | Select-Object -First 1).ModuleBase }
+	if ($Private:PolicyBase -and -not (Test-CDRequestPolicyPresent -ModuleBase $Private:PolicyBase))
+	{
+		throw 'The elevated session was not started because RequestPolicy.psd1 is missing from the ConfigureDefender module folder; reinstall the module.'
+	}
+
 	try
 	{
 		$PipeOptions = @{
 			AdminRequired        = $true
 			WindowStyle          = 'Hidden'
 			InfoDisplay          = 1
-			NoExitOnError        = $true   # honoured from here as of NamedPipe 0.13 (see the note below)
+			NoExitOnError        = $false  # $false: a server-side error comes back in DataObject.Error for the caller to show; $true makes Send-Request also echo the whole error dump to the console
 			ClientConnectTimeout = 30000   # ms; default 10000 is too short when UAC + module load are in the path
+			RequestPolicy        = @{ RequirePolicyFile = $true }   # NamedPipe 0.22: no RequestPolicy.psd1 = every request refused (4516), not run unrestricted
 			ModuleToLoad         = @{
 				Name    = 'ConfigureDefender'
 				Version = $Private:CDVer
@@ -109,21 +119,9 @@ Function Open-CDPipeSession
 		$script:CDPipeInfo          = $Session.'ServerClientParams'
 		$script:CDSendRequestParams = $Session.'SendRequestParams'
 
-		# Belt-and-braces: $PipeOptions above now carries NoExitOnError, and NamedPipe 0.13 honours it,
-		# so this assignment is normally redundant. It is kept as the single explicit statement of intent
-		# because the value MUST be true and the cost of it silently being false is invisible failures.
-		#
-		# History, because it explains why callers must NOT reintroduce the switch: every call site used
-		# to write "Send-Request @SRP -NoExitOnError", but SendRequestParams already CONTAINS a
-		# NoExitOnError key, so the explicit switch was a duplicate bind and the call always threw
-		# "parameter 'NoExitOnError' is specified more than once". All 41 call sites in this module were
-		# dead. The integration suite caught it on the first test that actually reaches the pipe - the GET
-		# tests call the module functions locally and never noticed.
-		#
-		# Until 2026-08-13 the option could not be set through $PipeOptions at all: Set-ObjectParams built
-		# the SendRequestParams dataset by reading a variable named $ServerClientParams, which is not one
-		# of its parameters, so the value silently defaulted to $false. Fixed in NamedPipe 0.13.
-		$script:CDSendRequestParams.'NoExitOnError' = $true
+		# Must stay $false (it is also in the options above): Send-Request is then silent on a server-side error and the caller shows DataObject.Error.
+		# Callers must NOT add -NoExitOnError to Send-Request: the session parameters already carry the key (a second bind throws).
+		$script:CDSendRequestParams.'NoExitOnError' = $false
 	}
 	catch
 	{

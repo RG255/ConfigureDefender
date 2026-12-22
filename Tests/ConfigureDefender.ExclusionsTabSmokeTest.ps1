@@ -16,6 +16,11 @@
 	Exit code 0 = every check passed, 1 = a check failed.
 #>$ErrorActionPreference = 'Stop'
 $base = Split-Path -Parent $PSScriptRoot   # the module version folder this test sits in
+# Isolation: catch-audit paths come from $env:ProgramData; use a scratch folder (removed at the end) so this script can never write the real CatchAudit folder.
+$RealProgramData = $env:ProgramData
+$FakeProgramData = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('CDSmokeProgramData-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $FakeProgramData -Force | Out-Null
+$env:ProgramData = $FakeProgramData
 Import-Module "$base\ConfigureDefender.psd1" -Force -WarningAction SilentlyContinue
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -159,5 +164,7 @@ finally { $Form.Close(); $Form.Dispose() }
 'Host ' + $PSVersionTable.PSVersion
 $script:Results
 $fails = @($script:Results | Where-Object { $_ -like 'FAIL*' }).Count
+$env:ProgramData = $RealProgramData
+Remove-Item -LiteralPath $FakeProgramData -Recurse -Force -ErrorAction SilentlyContinue
 '{0} checks, {1} failed' -f $script:Results.Count, $fails
 if ($fails -gt 0) { exit 1 }

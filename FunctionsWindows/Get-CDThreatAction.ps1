@@ -7,7 +7,8 @@ Function Get-CDThreatAction
 
 		.DESCRIPTION
 		Returns an array of PSCustomObjects with Level, Property, Value (int), and
-		Action (string label) for each of the five threat severity levels.
+		Action (string label) for each of the five threat severity levels. The numbers are Microsoft's:
+		0 = Default (the security-intelligence default), 1 Clean, 2 Quarantine, 3 Remove, 6 Allow, 8 UserDefined, 9 NoAction, 10 Block.
 	#>
 	[CmdletBinding()]
 	[OutputType([PSCustomObject[]])]
@@ -19,15 +20,10 @@ Function Get-CDThreatAction
 	{
 		$Pref = Get-MpPreference
 
-		$ActionMap = @{
-			0 = 'Clean'
-			1 = 'Quarantine'
-			2 = 'Remove'
-			6 = 'Allow'
-			8 = 'UserDefined'
-			9 = 'NoAction'
-			10 = 'Block'
-		}
+		# number -> label, from the one shared table (Get-CDThreatActionValue)
+		$ActionMap = @{}
+		$Table     = Get-CDThreatActionValue
+		foreach ($Name in $Table.Keys) { $ActionMap[[int]$Table[$Name]] = $Name }
 
 		# One loop over the five severity levels instead of five copies of the same object literal
 		foreach ($Level in 'Severe', 'High', 'Moderate', 'Low', 'Unknown')

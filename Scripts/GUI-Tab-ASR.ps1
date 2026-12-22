@@ -23,11 +23,10 @@ $ASRActionHandler = {
 			}
 			else
 			{
-				$Li.Text      = $Action
-				$Li.ForeColor = Get-ASRItemColor $Action
 				$Ok++
 			}
 		}
+		$Now = @{}; foreach ($R in @(Get-CDASRRule)) { $Now[[string]$R.GUID] = [string]$R.Action }; foreach ($Row in $LvASR.Items) { if ($Now.ContainsKey([string]$Row.Tag)) { $Row.Text = $Now[[string]$Row.Tag]; $Row.ForeColor = Get-ASRItemColor $Now[[string]$Row.Tag] } }
 		if ($ErrCount -eq 0)
 		{ $StatusLabel.Text = "$Ok rule(s) set to $Action." }
 		else

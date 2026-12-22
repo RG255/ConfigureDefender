@@ -110,7 +110,9 @@ try
 	}
 
 	$ModuleScriptRoot = $PSScriptRoot
-	$ModuleName       = (Split-Path -Path (Split-Path -Path $ModuleScriptRoot -Parent) -Leaf)
+	# The module name comes from the manifest beside this file, not from the folder name: a module unzipped into a folder with any other name still loads.
+	$Manifests = @(Get-ChildItem -LiteralPath $ModuleScriptRoot -Filter '*.psd1' -File)
+	$ModuleName = if ($Manifests.Count -eq 1) { $Manifests[0].BaseName } else { (Split-Path -Path (Split-Path -Path $ModuleScriptRoot -Parent) -Leaf) }
 	$PSD1Path         = (Join-Path -Path $ModuleScriptRoot -ChildPath ('{0}.{1}' -f $ModuleName, 'psd1'))
 	$PSD1Data         = Get-Psd1Data -PathToPsd1file ('{0}' -f $PSD1Path)
 }

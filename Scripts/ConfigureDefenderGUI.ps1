@@ -359,7 +359,7 @@ $StatusLabel.Add_TextChanged({
 		try
 		{
 			if ($script:StatusSummarising) { return }
-			$Raw   = [string]$StatusLabel.Text
+			$Raw   = [string]$StatusLabel.Text; $script:StatusFullText = $Raw
 			# Red for failures, green for successes, default for everything else (classified from the text, see Get-CDStatusKind).
 			switch (Get-CDStatusKind $Raw)
 			{
@@ -394,6 +394,33 @@ $StatusLabel.Add_TextChanged({
 			}
 		}
 	})
+
+# Copying the status text: a visible "Copy" button at the right of the bar, a right-click menu on the bar ("Copy status message" /
+# "Copy full error list" = the hover tooltip text) and a double-click on the message.
+# The menu goes on the StatusStrip only: a ToolStripStatusLabel is a ToolStripItem and has no ContextMenuStrip property.
+$script:StatusFullText = ''
+$CtxStatus      = New-Object System.Windows.Forms.ContextMenuStrip
+$CtxStatusMsg   = $CtxStatus.Items.Add('Copy status message')
+$CtxStatusFull  = $CtxStatus.Items.Add('Copy full error list')
+$CtxStatusMsg.Add_Click({ [void](Copy-CDText $script:StatusFullText) })
+$CtxStatusFull.Add_Click({ [void](Copy-CDText $(if ($StatusLabel.ToolTipText) { [string]$StatusLabel.ToolTipText } else { $script:StatusFullText })) })
+$StatusBar.ContextMenuStrip   = $CtxStatus
+$StatusLabel.Add_DoubleClick({ [void](Copy-CDText $script:StatusFullText) })
+
+$CopyStatusLbl             = New-Object System.Windows.Forms.ToolStripStatusLabel
+$CopyStatusLbl.Text        = 'Copy'
+$CopyStatusLbl.Alignment   = 'Right'
+$CopyStatusLbl.ForeColor   = [System.Drawing.Color]::Blue
+$CopyStatusLbl.ToolTipText = 'Copy the status message to the clipboard (right-click the bar for the full error list)'
+$CopyStatusLbl.Add_Click({
+		$Full = if ($StatusLabel.ToolTipText) { [string]$StatusLabel.ToolTipText } else { $script:StatusFullText }
+		if (Copy-CDText $Full) { $CopyStatusLbl.Text = 'Copied' } else { $CopyStatusLbl.Text = 'Copy failed' }
+		$script:CopyResetTimer = New-Object System.Windows.Forms.Timer
+		$script:CopyResetTimer.Interval = 1500
+		$script:CopyResetTimer.Add_Tick({ $CopyStatusLbl.Text = 'Copy'; $script:CopyResetTimer.Stop(); $script:CopyResetTimer.Dispose() })
+		$script:CopyResetTimer.Start()
+	})
+$StatusBar.Items.Add($CopyStatusLbl) | Out-Null
 
 $HelpStatusLbl            = New-Object System.Windows.Forms.ToolStripStatusLabel
 $HelpStatusLbl.Text       = 'Help'

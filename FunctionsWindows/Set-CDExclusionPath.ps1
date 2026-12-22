@@ -27,7 +27,7 @@ Function Set-CDExclusionPath
 		Remove the path from the exclusion list.
 
 		.PARAMETER AllowBroad
-		Add even when the entry is BROAD (see Test-CDBroadExclusionPath). Without it a broad entry is refused. Add only: not valid with -Remove.
+		Add even when the entry is BROAD (see Test-CDBroadExclusionPath). Without it a broad entry is refused. With it the elevated process asks Yes / No itself (default No; declined or timed out = refused). Add only: not valid with -Remove.
 	#>
 	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
 		Justification = 'Set-CDExclusionPath writes a path exclusion - state change is the explicit purpose of this function.')]
@@ -55,6 +55,7 @@ Function Set-CDExclusionPath
 	$Broad = $false
 	try
 	{
+		Assert-CDSwitchTrue -Bound $PSBoundParameters -Name 'Add', 'Remove'
 		switch ($PSCmdlet.ParameterSetName)
 		{
 			'Add'
@@ -62,17 +63,19 @@ Function Set-CDExclusionPath
 				$Broad = Assert-CDExclusionPath -Path $Path -Kind Path -AllowBroad:$AllowBroad
 				if ($Broad) { Write-Warning "Broad exclusion: '$Path' covers a whole drive or a core system folder." }
 				Add-MpPreference -ExclusionPath $Path
+				Confirm-CDChange -Description "exclusion path '$Path' added" -Check { Test-CDPreferenceEntry -Property ExclusionPath -Value $Path -Present $true }
 			}
 			'Remove'
 			{
 				$Verb = 'removed'
 				Remove-MpPreference -ExclusionPath $Path
+				Confirm-CDChange -Description "exclusion path '$Path' removed" -Check { Test-CDPreferenceEntry -Property ExclusionPath -Value $Path -Present $false }
 			}
 		}
 	}
 	catch
 	{
-		if ($_.Exception.Message -notlike 'Not added:*') { Write-MyCatchAudit -Source 'Set-CDExclusionPath: writing path exclusion' -ErrorRecord $_ }
+		if ($_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDExclusionPath: writing path exclusion' -ErrorRecord $_ }
 		throw
 	}
 

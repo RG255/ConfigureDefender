@@ -104,9 +104,13 @@ try
 {
 	if ($Path)
 	{
-		Write-Host ("Launching {0} ..." -f $Path) -ForegroundColor Cyan
-		if ($ArgumentList) { Start-Process -FilePath $Path -ArgumentList $ArgumentList -ErrorAction SilentlyContinue }
-		else               { Start-Process -FilePath $Path -ErrorAction SilentlyContinue }
+		# This script runs elevated (wevtutil needs it); a plain Start-Process would start the app under test as administrator too and change what Smart App Control does.
+		# runas /trustlevel:0x20000 starts it with the normal (unelevated) user token instead.
+		Write-Host ("Launching {0} unelevated ..." -f $Path) -ForegroundColor Cyan
+		$CmdLine = '"' + $Path + '"'
+		if ($ArgumentList) { $CmdLine += ' ' + (($ArgumentList | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' ') }
+		& (Join-Path $env:SystemRoot 'System32\runas.exe') /trustlevel:0x20000 $CmdLine
+		if ($LASTEXITCODE -ne 0) { Write-Warning ("Could not start {0} unelevated (runas exit {1}); start it yourself from a normal (non-admin) window while this captures." -f $Path, $LASTEXITCODE) }
 	}
 
 	if ($Interactive)

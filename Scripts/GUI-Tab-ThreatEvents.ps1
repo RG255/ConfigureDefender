@@ -33,10 +33,11 @@ $ThreatActionHandler = {
 			if ($SRP.DataObject.Error)
 			{ $ErrCount++; $StatusLabel.Text = "Error on $Level : $($SRP.DataObject.Error)" }
 			else
-			{ $Li.SubItems[1].Text = $Action; $Ok++ }
+			{ $Ok++ }
 		}
-		if ($ErrCount -eq 0) { $StatusLabel.Text = "$Ok threat level(s) set to $Action." }
-		else { $StatusLabel.Text = "$Ok set, $ErrCount error(s)." }
+		$Now = @{}; foreach ($T in @(Get-CDThreatAction)) { $Now[[string]$T.Level] = [string]$T.Action }; foreach ($Row in $LvThreat.Items) { if ($Now.ContainsKey([string]$Row.Tag)) { $Row.SubItems[1].Text = $Now[[string]$Row.Tag] } }
+		if ($ErrCount -eq 0) { $StatusLabel.Text = "$Ok threat level(s) set to $Action (read back from Defender)." }
+		else { $StatusLabel.Text = "$Ok set, $ErrCount error(s): $($SRP.DataObject.Error)" }
 	}
 	catch { $StatusLabel.Text = 'Error: ' + $_.Exception.Message }
 }
@@ -279,12 +280,12 @@ $TsBtnEvAdd.Add_Click({
 		{
 			# Pre-fill the ASR Exclusion dialog with the blocked path
 			$PathToAdd = Show-ExclPathDialog 'Add ASR Exclusion from Event' $Path
-			if ($PathToAdd)
+			if ($PathToAdd -and (Confirm-ExclValue 'ASR' ([string]$PathToAdd)))
 			{
 				try
 				{
 					$SRP     = Get-CDSRP
-					$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDASRExclusion' -Parameters @{ Path = [string]$PathToAdd; Add = $true }
+					$Req = Get-ExclRequest 'ASR' ([string]$PathToAdd) 'Add' -AllowBroad; $SRP.DataObject = Invoke-CDRequest -SRP $SRP @Req
 					if ($SRP.DataObject.Error)
 					{ $StatusLabel.Text = "Error: $($SRP.DataObject.Error)" }
 					else
@@ -420,7 +421,7 @@ function Add-EvRowsToGrid ($Events)
 			$Li.SubItems.Add([string]$Ev.RuleInfo)    | Out-Null
 			$Li.Tag = $Ev
 			if ($Ev.EventType -eq 'Smart App Control (allowed)') { $Li.ForeColor = [System.Drawing.Color]::DarkGreen }
-			elseif ($Ev.EventType -eq 'Smart App Control') { $Li.ForeColor = [System.Drawing.Color]::DarkRed }
+			elseif ($Ev.EventType -like 'Smart App Control*') { $Li.ForeColor = [System.Drawing.Color]::DarkRed }
 			elseif ($Ev.EventType -eq 'Controlled Folder Access') { $Li.ForeColor = [System.Drawing.Color]::DarkBlue }
 			$LvEvents.Items.Add($Li) | Out-Null
 		}

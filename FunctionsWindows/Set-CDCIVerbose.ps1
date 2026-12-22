@@ -94,7 +94,9 @@ Function Set-CDCIVerbose
 			$Trg   = @(New-ScheduledTaskTrigger -AtStartup)
 			if ($WatchdogMinutes -gt 0) { $Trg += New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes($WatchdogMinutes) }
 			$Prn   = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-			$null  = Register-ScheduledTask -TaskName $TaskName -Action $Act -Trigger $Trg -Principal $Prn -Force
+			# Run on battery and catch up a missed start, otherwise the safety net can silently not run on a laptop.
+			$Set   = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+			$null  = Register-ScheduledTask -TaskName $TaskName -Action $Act -Trigger $Trg -Principal $Prn -Settings $Set -Force
 		}
 		catch
 		{

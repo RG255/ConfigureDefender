@@ -65,12 +65,15 @@ Function Set-CDASRRule
 	$Audit = $null
 	try
 	{
+		Assert-CDSwitchTrue -Bound $PSBoundParameters -Name 'Add', 'AddAll', 'RemoveAll'
 		switch ($PSCmdlet.ParameterSetName)
 		{
 			{ $_ -in 'Add', 'Change' }
 			{
 				Add-MpPreference -AttackSurfaceReductionRules_Ids $GUID `
 					-AttackSurfaceReductionRules_Actions $script:ASROptions[$Action]
+				$Want = [int]$script:ASROptions[$Action]
+				Confirm-CDChange -Description "ASR rule $GUID set to $Action" -Check { Test-CDAsrRuleState -Id $GUID -ActionValue $Want }
 				$Audit = "Defender ASR rule {0} set to {1}" -f $GUID, $Action
 			}
 			'AddAll'
@@ -79,24 +82,31 @@ Function Set-CDASRRule
 				$RuleIds     = @($script:ASRRules.Keys)
 				$RuleActions = @($RuleIds | ForEach-Object { $script:ASROptions[$Action] })
 				Add-MpPreference -AttackSurfaceReductionRules_Ids $RuleIds -AttackSurfaceReductionRules_Actions $RuleActions
+				$Want = [int]$script:ASROptions[$Action]
+				Confirm-CDChange -Description "all $($RuleIds.Count) known ASR rules set to $Action" -Check { Test-CDAsrRuleState -Id $RuleIds -ActionValue $Want }
 				$Audit = "Defender ASR: all {0} known rules set to {1}" -f $RuleIds.Count, $Action
 			}
 			'Remove'
 			{
 				Remove-MpPreference -AttackSurfaceReductionRules_Ids $RemoveGUID
+				Confirm-CDChange -Description "ASR rule $RemoveGUID removed" -Check { Test-CDAsrRuleState -Id $RemoveGUID }
 				$Audit = "Defender ASR rule {0} removed" -f $RemoveGUID
 			}
 			'RemoveAll'
 			{
 				$CurrentIDs = @((Get-MpPreference).AttackSurfaceReductionRules_Ids | Where-Object { $_ })
-				if ($CurrentIDs.Count -gt 0) { Remove-MpPreference -AttackSurfaceReductionRules_Ids $CurrentIDs }
+				if ($CurrentIDs.Count -gt 0)
+				{
+					Remove-MpPreference -AttackSurfaceReductionRules_Ids $CurrentIDs
+					Confirm-CDChange -Description "all $($CurrentIDs.Count) configured ASR rules removed" -Check { Test-CDAsrRuleState -Id $CurrentIDs }
+				}
 				$Audit = "Defender ASR: all configured rules removed ({0})" -f $CurrentIDs.Count
 			}
 		}
 	}
 	catch
 	{
-		Write-MyCatchAudit -Source 'Set-CDASRRule: writing ASR rule state' -ErrorRecord $_
+		if ($_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDASRRule: writing ASR rule state' -ErrorRecord $_ }
 		throw
 	}
 

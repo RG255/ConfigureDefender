@@ -93,6 +93,17 @@ $script:FunctionExportTable = @{
 	'Test-CDBroadExclusionPath'    = $false
 	# Add-time exclusion path rule shared by Set-CDExclusionPath and Set-CDASRExclusion - internal
 	'Assert-CDExclusionPath'       = $false
+	# Preflight for Open-CDPipeSession: is RequestPolicy.psd1 in the module folder - internal
+	'Test-CDRequestPolicyPresent'  = $false
+	# Read-back, confirmation and switch helpers shared by the Set-CD* functions - internal
+	'Confirm-CDChange'             = $false
+	'Invoke-CDReadBack'            = $false
+	'Test-CDPreferenceEntry'       = $false
+	'Test-CDAsrRuleState'          = $false
+	'Confirm-CDElevatedAction'     = $false
+	'Get-CDRiskyChange'            = $false
+	'Assert-CDSwitchTrue'          = $false
+	'Get-CDThreatActionValue'    = $false
 	# Allowed-application path rule (Set-CDAllowedApplication -Add and the Allowed Applications tab) - internal
 	'Test-CDAllowedApplicationPath' = $false
 	# Event-log reader behind Get-CDEvent (2026-10-18) - internal

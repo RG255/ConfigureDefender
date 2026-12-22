@@ -22,7 +22,7 @@ Function Set-CDExclusionProcess
 		Remove the process from the exclusion list.
 
 		.PARAMETER AllowBroad
-		Add even when the entry is BROAD (see Test-CDBroadExclusionPath). Without it a broad entry is refused. Add only: not valid with -Remove.
+		Add even when the entry is BROAD (see Test-CDBroadExclusionPath). Without it a broad entry is refused. With it the elevated process asks Yes / No itself (default No; declined or timed out = refused). Add only: not valid with -Remove.
 	#>
 	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
 		Justification = 'Set-CDExclusionProcess writes a process exclusion - state change is the explicit purpose of this function.')]
@@ -49,20 +49,27 @@ Function Set-CDExclusionProcess
 	$Broad = $false
 	try
 	{
+		Assert-CDSwitchTrue -Bound $PSBoundParameters -Name 'Add', 'Remove'
 		switch ($PSCmdlet.ParameterSetName)
 		{
 			'Add'
 			{
 				$Broad = Assert-CDExclusionPath -Path $Process -Kind Process -AllowBroad:$AllowBroad
-				if ($Broad) { Write-Warning "Broad exclusion: process '$Process' is a general interpreter or shell." }
+				if ($Broad) { Write-Warning "Broad exclusion: process '$Process' is a general interpreter or shell, or contains a wildcard." }
 				Add-MpPreference -ExclusionProcess $Process
+				Confirm-CDChange -Description "process exclusion '$Process' added" -Check { Test-CDPreferenceEntry -Property ExclusionProcess -Value $Process -Present $true }
 			}
-			'Remove' { $Verb = 'removed'; Remove-MpPreference -ExclusionProcess $Process }
+			'Remove'
+			{
+				$Verb = 'removed'
+				Remove-MpPreference -ExclusionProcess $Process
+				Confirm-CDChange -Description "process exclusion '$Process' removed" -Check { Test-CDPreferenceEntry -Property ExclusionProcess -Value $Process -Present $false }
+			}
 		}
 	}
 	catch
 	{
-		if ($_.Exception.Message -notlike 'Not added:*') { Write-MyCatchAudit -Source 'Set-CDExclusionProcess: writing process exclusion' -ErrorRecord $_ }
+		if ($_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDExclusionProcess: writing process exclusion' -ErrorRecord $_ }
 		throw
 	}
 

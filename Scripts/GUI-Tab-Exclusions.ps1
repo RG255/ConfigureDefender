@@ -221,8 +221,9 @@ function Edit-ExclEntry ([string]$Cat)
 		$Req = Get-ExclRequest $Cat $NewVal 'Add' -AllowBroad; $SRP.DataObject = Invoke-CDRequest -SRP $SRP @Req
 		if ($SRP.DataObject.Error) { $StatusLabel.Text = "Error adding the new entry (old entry left as it was): $($SRP.DataObject.Error)"; return }
 		$Req = Get-ExclRequest $Cat $OldVal 'Remove'; $SRP.DataObject = Invoke-CDRequest -SRP $SRP @Req
-		if ($SRP.DataObject.Error) { $StatusLabel.Text = "New entry added, but the old one could not be removed: $($SRP.DataObject.Error)" }
-		$TsBtnExclRefresh.PerformClick()
+		$Partial = if ($SRP.DataObject.Error) { "New entry added, but the old one could not be removed: $($SRP.DataObject.Error)" } else { $null }
+		$TsBtnExclRefresh.PerformClick()   # refresh first: it sets "loaded", which must not overwrite the error
+		if ($Partial) { $StatusLabel.Text = $Partial }
 	}
 	catch { $StatusLabel.Text = 'Error: ' + $_.Exception.Message }
 }
@@ -242,8 +243,8 @@ $TsBtnExclRemove.Add_Click({
 				if ($SRP.DataObject.Error) { $ErrCount++; $StatusLabel.Text = "Error: $($SRP.DataObject.Error)" }
 				else { $Ok++ }
 			}
-			if ($ErrCount -gt 0) { $StatusLabel.Text = "Removed $Ok, $ErrCount error(s)." }
 			if ($Ok -gt 0) { $TsBtnExclRefresh.PerformClick() }
+			if ($ErrCount -gt 0) { $StatusLabel.Text = "Removed $Ok, $ErrCount error(s)." }
 		}
 		catch { $StatusLabel.Text = 'Error: ' + $_.Exception.Message }
 	})

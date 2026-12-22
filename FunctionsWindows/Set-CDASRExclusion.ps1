@@ -21,7 +21,7 @@ Function Set-CDASRExclusion
 		Remove the path from the ASR exclusion list.
 
 		.PARAMETER AllowBroad
-		Add even when the entry is BROAD (see Test-CDBroadExclusionPath). Without it a broad entry is refused. Add only: not valid with -Remove.
+		Add even when the entry is BROAD (see Test-CDBroadExclusionPath). Without it a broad entry is refused. With it the elevated process asks Yes / No itself (default No; declined or timed out = refused). Add only: not valid with -Remove.
 	#>
 	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
 		Justification = 'Set-CDASRExclusion writes an ASR exclusion - state change is the explicit purpose of this function.')]
@@ -48,6 +48,7 @@ Function Set-CDASRExclusion
 	$Broad = $false
 	try
 	{
+		Assert-CDSwitchTrue -Bound $PSBoundParameters -Name 'Add', 'Remove'
 		switch ($PSCmdlet.ParameterSetName)
 		{
 			'Add'
@@ -55,13 +56,19 @@ Function Set-CDASRExclusion
 				$Broad = Assert-CDExclusionPath -Path $Path -Kind Path -AllowBroad:$AllowBroad
 				if ($Broad) { Write-Warning "Broad exclusion: '$Path' covers a whole drive or a core system folder." }
 				Add-MpPreference -AttackSurfaceReductionOnlyExclusions $Path
+				Confirm-CDChange -Description "ASR exclusion '$Path' added" -Check { Test-CDPreferenceEntry -Property AttackSurfaceReductionOnlyExclusions -Value $Path -Present $true }
 			}
-			'Remove' { $Verb = 'removed'; Remove-MpPreference -AttackSurfaceReductionOnlyExclusions $Path }
+			'Remove'
+			{
+				$Verb = 'removed'
+				Remove-MpPreference -AttackSurfaceReductionOnlyExclusions $Path
+				Confirm-CDChange -Description "ASR exclusion '$Path' removed" -Check { Test-CDPreferenceEntry -Property AttackSurfaceReductionOnlyExclusions -Value $Path -Present $false }
+			}
 		}
 	}
 	catch
 	{
-		if ($_.Exception.Message -notlike 'Not added:*') { Write-MyCatchAudit -Source 'Set-CDASRExclusion: writing ASR exclusion' -ErrorRecord $_ }
+		if ($_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDASRExclusion: writing ASR exclusion' -ErrorRecord $_ }
 		throw
 	}
 

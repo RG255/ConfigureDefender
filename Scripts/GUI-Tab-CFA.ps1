@@ -114,8 +114,8 @@ $TsBtnCFRemove.Add_Click({
 				else
 				{ $Ok++ }
 			}
-			if ($ErrCount -gt 0) { $StatusLabel.Text = "Removed $Ok, $ErrCount error(s)." }
 			if ($Ok -gt 0) { $TsBtnCFRefresh.PerformClick() }
+			if ($ErrCount -gt 0) { $StatusLabel.Text = "Removed $Ok, $ErrCount error(s)." }
 		}
 		catch { $StatusLabel.Text = 'Error: ' + $_.Exception.Message }
 	})
@@ -309,8 +309,9 @@ $LvApps.Add_DoubleClick({
 				$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDAllowedApplication' -Parameters @{ Path = [string]$NewPath; Add = $true; Force = $true }
 				if ($SRP.DataObject.Error) { $StatusLabel.Text = "Error adding new entry (old entry left as it was): $($SRP.DataObject.Error)"; return }
 				$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDAllowedApplication' -Parameters @{ Path = [string]$OldPath; Remove = $true }
-				if ($SRP.DataObject.Error) { $StatusLabel.Text = "New entry added, but the old one could not be removed: $($SRP.DataObject.Error)" }
-				$TsBtnAppsRefresh.PerformClick()
+				$Partial = if ($SRP.DataObject.Error) { "New entry added, but the old one could not be removed: $($SRP.DataObject.Error)" } else { $null }
+				$TsBtnAppsRefresh.PerformClick()   # refresh first: it sets "loaded", which must not overwrite the error
+				if ($Partial) { $StatusLabel.Text = $Partial }
 			}
 			catch { $StatusLabel.Text = 'Error: ' + $_.Exception.Message }
 		}
@@ -333,8 +334,8 @@ $TsBtnAppsRemove.Add_Click({
 				else
 				{ $Ok++ }
 			}
-			if ($ErrCount -gt 0) { $StatusLabel.Text = "Removed $Ok, $ErrCount error(s)." }
 			if ($Ok -gt 0) { $TsBtnAppsRefresh.PerformClick() }
+			if ($ErrCount -gt 0) { $StatusLabel.Text = "Removed $Ok, $ErrCount error(s)." }
 		}
 		catch { $StatusLabel.Text = 'Error: ' + $_.Exception.Message }
 	})

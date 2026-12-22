@@ -6,12 +6,21 @@
 #>
 BeforeAll {
 	$Script:ModulePath = Split-Path -Parent $PSScriptRoot
+	# Isolation: catch-audit paths come from $env:ProgramData; point it at a scratch folder so nothing here can reach the real CatchAudit folder.
+	$Script:RealProgramData = $env:ProgramData
+	$Script:FakeProgramData = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('CDTestProgramData-' + [guid]::NewGuid().ToString('N'))
+	New-Item -ItemType Directory -Path $Script:FakeProgramData -Force | Out-Null
+	$env:ProgramData = $Script:FakeProgramData
 	Import-Module (Join-Path $Script:ModulePath 'ConfigureDefender.psd1') -Force
 	$Script:GuiText = Get-Content -LiteralPath (Join-Path $Script:ModulePath 'Scripts\GUI-Tab-Settings.ps1') -Raw
 	$Script:Pattern = '(Tamper Protection is on and is blocking this change.*?then try again\.)'
 }
 
-AfterAll { Remove-Module ConfigureDefender -Force -ErrorAction SilentlyContinue }
+AfterAll {
+	Remove-Module ConfigureDefender -Force -ErrorAction SilentlyContinue
+	$env:ProgramData = $Script:RealProgramData
+	if ($Script:FakeProgramData -and (Test-Path -LiteralPath $Script:FakeProgramData)) { Remove-Item -LiteralPath $Script:FakeProgramData -Recurse -Force -ErrorAction SilentlyContinue }
+}
 
 Describe 'Settings tab Tamper Protection message' {
 	It 'the tab uses the pattern tested here' {
@@ -19,6 +28,7 @@ Describe 'Settings tab Tamper Protection message' {
 	}
 
 	It 'the pattern finds the sentence in a wrapped error report and nothing else' {
+		Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $true }
 		Mock -ModuleName ConfigureDefender Set-MpPreference {}
 		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ DisableRealtimeMonitoring = $false } }
 		Mock -ModuleName ConfigureDefender Get-MpComputerStatus { [PSCustomObject]@{ IsTamperProtected = $true } }

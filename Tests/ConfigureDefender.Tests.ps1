@@ -21,6 +21,13 @@
 
 BeforeAll {
 	$Script:ModulePath = Split-Path -Parent $PSScriptRoot
+	# Isolation: the vendored catch-audit writers build their log and spill paths from $env:ProgramData, so point it at a scratch
+	# folder for the whole run (restored in AfterAll). A test that reaches a catch block can then never touch the machine's real
+	# CatchAudit folder. The hygiene tests below still compare the REAL folder (found through the API, not the variable).
+	$Script:RealProgramData = $env:ProgramData
+	$Script:FakeProgramData = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('CDTestProgramData-' + [guid]::NewGuid().ToString('N'))
+	New-Item -ItemType Directory -Path $Script:FakeProgramData -Force | Out-Null
+	$env:ProgramData = $Script:FakeProgramData
 	Remove-Module -Name ConfigureDefender -Force -ErrorAction SilentlyContinue
 	Import-Module "$Script:ModulePath\ConfigureDefender.psd1" -Force
 
@@ -39,6 +46,11 @@ BeforeAll {
 	# calls themselves re-mock this inside their own Describe and assert on it.
 	Mock -ModuleName ConfigureDefender Write-CDAuditEvent {}
 
+	# The read-back after each change and the elevated confirmation dialog are mocked for every test: no test may poll Defender
+	# or show a real dialog. Tests of those helpers re-mock them (or call them with their own mocks) inside their own Describe.
+	Mock -ModuleName ConfigureDefender Confirm-CDChange {}
+	Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $true }
+
 	# Shared mock MpPreference used across multiple test blocks
 	$Script:MpPref = [PSCustomObject]@{
 		AttackSurfaceReductionRules_Ids               = @('be9ba2d9-53ea-4cdc-84e5-9b1eeee46550')
@@ -53,6 +65,8 @@ BeforeAll {
 
 AfterAll {
 	Remove-Module -Name ConfigureDefender -Force -ErrorAction SilentlyContinue
+	$env:ProgramData = $Script:RealProgramData
+	if ($Script:FakeProgramData -and (Test-Path -LiteralPath $Script:FakeProgramData)) { Remove-Item -LiteralPath $Script:FakeProgramData -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
 # ============================================================
@@ -1862,7 +1876,7 @@ Describe 'Get-CDSetting and Get-CDThreatAction (table-driven)' {
 	}
 
 	It 'Get-CDThreatAction returns the five levels in order and maps the action labels' {
-		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ SevereThreatDefaultAction = 2; HighThreatDefaultAction = 1; ModerateThreatDefaultAction = 0; LowThreatDefaultAction = 99; UnknownThreatDefaultAction = 10 } }
+		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ SevereThreatDefaultAction = 3; HighThreatDefaultAction = 2; ModerateThreatDefaultAction = 1; LowThreatDefaultAction = 99; UnknownThreatDefaultAction = 10 } }
 		$A = @(Get-CDThreatAction)
 		($A.Level -join ',') | Should -BeExactly 'Severe,High,Moderate,Low,Unknown'
 		($A | Where-Object Level -eq 'Severe').Action | Should -BeExactly 'Remove'
@@ -3031,6 +3045,26 @@ Describe '0.6 / NamedPipe 0.20: the pipe-options file can only lower MaxMessageS
 		Should -Invoke -ModuleName ConfigureDefender Start-PipeSession -Times 1 -Exactly -ParameterFilter { -not $Options.ContainsKey('MaxMessageSize') }
 	}
 
+	It 'the session is opened with NoExitOnError = $false, so an expected refusal is returned to the caller and not echoed as a console error dump' {
+		Mock -ModuleName ConfigureDefender Test-Path { $false }
+		Open-CDPipeSession
+		Should -Invoke -ModuleName ConfigureDefender Start-PipeSession -Times 1 -Exactly -ParameterFilter { $Options['NoExitOnError'] -eq $false }
+		(InModuleScope ConfigureDefender { $script:CDSendRequestParams['NoExitOnError'] }) | Should -BeFalse
+	}
+
+	It 'NamedPipe 0.22: the session options ask for fail-closed (RequirePolicyFile = $true), with or without an options file' {
+		Mock -ModuleName ConfigureDefender Test-Path { $false }
+		Open-CDPipeSession
+		Should -Invoke -ModuleName ConfigureDefender Start-PipeSession -Times 1 -Exactly -ParameterFilter { $Options['RequestPolicy'] -is [hashtable] -and $Options['RequestPolicy']['RequirePolicyFile'] -eq $true }
+	}
+
+	It 'what ConfigureDefender sends is not on the NamedPipe never-allow list: every policy entry is a module function, none a built-in command' {
+		$Names = (Import-PowerShellDataFile -LiteralPath (Join-Path $Script:ModulePath 'RequestPolicy.psd1')).AllowedFunctions
+		$Never = 'Invoke-Expression', 'iex', 'Add-Type', 'Start-Process', 'saps', 'start', 'New-Object', 'Set-Alias', 'sal', 'New-Alias', 'nal', 'wscript', 'cscript', 'mshta', 'rundll32', 'regsvr32'
+		@($Names | Where-Object { $_ -in $Never }).Count | Should -Be 0
+		@($Names | Where-Object { $_ -notlike '*-CD*' }).Count | Should -Be 0
+	}
+
 	It 'a value NamedPipe accepts is passed on as MaxMessageSize, and the file is named to NamedPipe for its admin-only check' {
 		Mock -ModuleName ConfigureDefender Test-Path { $true }
 		Mock -ModuleName ConfigureDefender Import-PowerShellDataFile { @{ MaxMessageSize = 1048576 } }
@@ -3058,6 +3092,98 @@ Describe '0.6 / NamedPipe 0.20: the pipe-options file can only lower MaxMessageS
 	}
 }
 
+Describe '0.6 / audit F-02: a whitespace-only value is refused on Add, never classed harmless, and Remove still works' {
+	BeforeAll { $Script:Mod = Get-Module ConfigureDefender }
+	BeforeEach {
+		Mock -ModuleName ConfigureDefender Write-CDAuditEvent {}
+		Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
+		Mock -ModuleName ConfigureDefender Add-MpPreference {}
+		Mock -ModuleName ConfigureDefender Remove-MpPreference {}
+	}
+
+	It 'Test-CDBroadExclusionPath treats a whitespace-only or empty <Kind> value as broad (Path stays false: the setters refuse it)' -ForEach @(
+		@{ Kind = 'Extension'; Expect = $true }, @{ Kind = 'Process'; Expect = $true }, @{ Kind = 'Path'; Expect = $false }
+	) {
+		foreach ($V in '   ', "`t", '', $null) { & $Script:Mod { param($p, $k) Test-CDBroadExclusionPath -Path $p -Kind $k } $V $Kind | Should -Be $Expect }
+	}
+
+	It '<Fn> refuses a whitespace-only value on Add (also with -AllowBroad): no Defender call, no event, no fault audit' -ForEach @(
+		@{ Fn = 'Set-CDExclusionExtension'; Param = 'Extension' }, @{ Fn = 'Set-CDExclusionProcess'; Param = 'Process' }
+		@{ Fn = 'Set-CDExclusionPath'; Param = 'Path' }, @{ Fn = 'Set-CDASRExclusion'; Param = 'Path' }
+		@{ Fn = 'Set-CDControlledFolder'; Param = 'Folder' }, @{ Fn = 'Set-CDExclusionIpAddress'; Param = 'IpAddress' }
+	) {
+		$A = @{ $Param = '   '; Add = $true }
+		{ & $Fn @A } | Should -Throw '*empty*'
+		if ($Fn -in 'Set-CDExclusionExtension', 'Set-CDExclusionProcess', 'Set-CDExclusionPath', 'Set-CDASRExclusion')
+		{
+			$A['AllowBroad'] = $true
+			{ & $Fn @A } | Should -Throw '*empty*'
+		}
+		Should -Invoke -ModuleName ConfigureDefender Add-MpPreference -Times 0 -Exactly
+		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 0 -Exactly
+		Should -Invoke -ModuleName ConfigureDefender Write-MyCatchAudit -Times 0 -Exactly
+	}
+
+	It '<Fn> still removes a whitespace-only entry that is already in the list' -ForEach @(
+		@{ Fn = 'Set-CDExclusionExtension'; Param = 'Extension' }, @{ Fn = 'Set-CDExclusionProcess'; Param = 'Process' }
+		@{ Fn = 'Set-CDExclusionPath'; Param = 'Path' }, @{ Fn = 'Set-CDASRExclusion'; Param = 'Path' }
+		@{ Fn = 'Set-CDControlledFolder'; Param = 'Folder' }, @{ Fn = 'Set-CDExclusionIpAddress'; Param = 'IpAddress' }
+	) {
+		$A = @{ $Param = '   '; Remove = $true }
+		{ & $Fn @A } | Should -Not -Throw
+		Should -Invoke -ModuleName ConfigureDefender Remove-MpPreference -Times 1 -Exactly
+	}
+}
+
+# ============================================================
+Describe '0.6 / audit F-01: the elevated session is refused, before any UAC prompt, when RequestPolicy.psd1 is missing' {
+	BeforeEach {
+		InModuleScope ConfigureDefender { $script:CDPipeInfo = $null; $script:CDSendRequestParams = $null }
+		Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
+		# Start-PipeSession is always mocked: nothing here can start an elevated server or reach a UAC prompt
+		Mock -ModuleName ConfigureDefender Start-PipeSession { @{ ServerClientParams = @{ PipeInfo = @{} }; SendRequestParams = @{ DataObject = @{} } } }
+	}
+	AfterEach { InModuleScope ConfigureDefender { $script:CDPipeInfo = $null; $script:CDSendRequestParams = $null } }
+
+	It 'Test-CDRequestPolicyPresent: true for a folder holding the file, false without it, for a missing folder and for an empty value' {
+		$With = Join-Path $TestDrive 'with'; $Without = Join-Path $TestDrive 'without'
+		New-Item -ItemType Directory -Path $With, $Without | Out-Null
+		Set-Content -LiteralPath (Join-Path $With 'RequestPolicy.psd1') -Value '@{}'
+		$Mod = Get-Module ConfigureDefender
+		& $Mod { param($p) Test-CDRequestPolicyPresent -ModuleBase $p } $With | Should -BeTrue
+		& $Mod { param($p) Test-CDRequestPolicyPresent -ModuleBase $p } $Without | Should -BeFalse
+		& $Mod { param($p) Test-CDRequestPolicyPresent -ModuleBase $p } (Join-Path $TestDrive 'nope') | Should -BeFalse
+		& $Mod { Test-CDRequestPolicyPresent -ModuleBase '' } | Should -BeFalse
+		& $Mod { param($p) Test-CDRequestPolicyPresent -ModuleBase $p } $Script:ModulePath | Should -BeTrue
+	}
+
+	It 'a missing policy file stops Open-CDPipeSession with one plain sentence, before Start-PipeSession, with nothing audited and no session stored' {
+		Mock -ModuleName ConfigureDefender Test-CDRequestPolicyPresent { $false }
+		{ Open-CDPipeSession } | Should -Throw '*RequestPolicy.psd1 is missing*reinstall the module*'
+		Should -Invoke -ModuleName ConfigureDefender Start-PipeSession -Times 0 -Exactly
+		Should -Invoke -ModuleName ConfigureDefender Write-MyCatchAudit -Times 0 -Exactly
+		InModuleScope ConfigureDefender { $script:CDPipeInfo } | Should -BeNullOrEmpty
+	}
+
+	It 'the same refusal holds when a version is passed explicitly' {
+		Mock -ModuleName ConfigureDefender Test-CDRequestPolicyPresent { $false }
+		Mock -ModuleName ConfigureDefender Get-Module { [PSCustomObject]@{ Version = [version]'9.9'; ModuleBase = 'X:\nowhere' } } -ParameterFilter { $ListAvailable }
+		{ Open-CDPipeSession -ModuleVersion '9.9' } | Should -Throw '*RequestPolicy.psd1 is missing*'
+		Should -Invoke -ModuleName ConfigureDefender Start-PipeSession -Times 0 -Exactly
+	}
+
+	It 'with the policy file present the session starts as before' {
+		Mock -ModuleName ConfigureDefender Test-CDRequestPolicyPresent { $true }
+		{ Open-CDPipeSession } | Should -Not -Throw
+		Should -Invoke -ModuleName ConfigureDefender Start-PipeSession -Times 1 -Exactly
+	}
+
+	It 'the installed module folder really holds the policy file the preflight looks for' {
+		Test-Path -LiteralPath (Join-Path $Script:ModulePath 'RequestPolicy.psd1') -PathType Leaf | Should -BeTrue
+	}
+}
+
+# ============================================================
 # ============================================================
 # Keep this Describe LAST: it proves the run left the machine's real persisted catch-audit log alone.
 # ============================================================
@@ -3065,6 +3191,7 @@ Describe '0.6 / NamedPipe 0.20: Invoke-CDRequest over a REAL non-elevated pipe s
 	BeforeAll {
 		$Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Script:ModulePath 'Scripts\GUI-Helpers.ps1'), [ref]$null, [ref]$null)
 		. ([scriptblock]::Create($Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-CDRequest' }, $true).Extent.Text))
+		. ([scriptblock]::Create($Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Grant-CDServerForeground' }, $true).Extent.Text))
 		function Write-MyCatchAudit { param($Source, $ErrorRecord) $Script:RealAudited = $Source }
 		$Script:RealSession = $null
 		try
@@ -3109,6 +3236,19 @@ Describe '0.6 / NamedPipe 0.20: Invoke-CDRequest over a REAL non-elevated pipe s
 		$Script:RealAudited | Should -BeNullOrEmpty
 	}
 
+	It 'with a GUI form present the request runs on a worker while the form is disabled, then the form is enabled again and the response is the same' {
+		Add-Type -AssemblyName System.Windows.Forms
+		$Form = [PSCustomObject]@{ Enabled = $true }
+		$StatusLabel = [PSCustomObject]@{ Text = 'Ready' }
+		$Script:RealSrp.DataObject = Invoke-CDRequest -SRP $Script:RealSrp -Function 'Get-CDAllowedApplication'
+		([string]$Script:RealSrp.DataObject.Error) | Should -BeExactly ''
+		$Form.Enabled | Should -BeTrue
+		# a server-side refusal still comes back as data on the worker path
+		$Script:RealSrp.DataObject = Invoke-CDRequest -SRP $Script:RealSrp -Function 'Get-Process'
+		([string]$Script:RealSrp.DataObject.Error) | Should -Match 'not exported by the consumer module'
+		$Form.Enabled | Should -BeTrue
+	}
+
 	It 'a request with parameters round-trips, and the server refuses a function the module does not export and a parameter it does not declare' {
 		$Script:RealSrp.DataObject = Invoke-CDRequest -SRP $Script:RealSrp -Function 'Get-CDAllowedApplication' -Parameters @{ CheckMissing = $true }
 		([string]$Script:RealSrp.DataObject.Error) | Should -BeExactly ''
@@ -3116,6 +3256,302 @@ Describe '0.6 / NamedPipe 0.20: Invoke-CDRequest over a REAL non-elevated pipe s
 		([string]$Script:RealSrp.DataObject.Error) | Should -Match 'not exported by the consumer module'
 		$Script:RealSrp.DataObject = Invoke-CDRequest -SRP $Script:RealSrp -Function 'Get-CDAllowedApplication' -Parameters @{ Bogus = 1 }
 		([string]$Script:RealSrp.DataObject.Error) | Should -Match "no parameter 'Bogus'"
+	}
+}
+
+# ============================================================
+Describe 'Second external review: read-back after every change' {
+	BeforeAll {
+		Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
+		Mock -ModuleName ConfigureDefender Start-Sleep {}
+	}
+
+	It 'Invoke-CDReadBack returns quietly when the check is true' {
+		InModuleScope ConfigureDefender { { Invoke-CDReadBack -Description 'x' -Check { $true } -DelayMilliseconds 0 } | Should -Not -Throw }
+	}
+
+	It 'Invoke-CDReadBack names Tamper Protection when the change never shows and Tamper Protection is on' {
+		Mock -ModuleName ConfigureDefender Get-MpComputerStatus { [PSCustomObject]@{ IsTamperProtected = $true } }
+		InModuleScope ConfigureDefender { { Invoke-CDReadBack -Description 'x' -Check { $false } -Attempts 2 -DelayMilliseconds 0 } | Should -Throw 'Not confirmed: Tamper Protection*' }
+	}
+
+	It 'Invoke-CDReadBack names Group Policy when Tamper Protection is off' {
+		Mock -ModuleName ConfigureDefender Get-MpComputerStatus { [PSCustomObject]@{ IsTamperProtected = $false } }
+		InModuleScope ConfigureDefender { { Invoke-CDReadBack -Description 'x' -Check { $false } -Attempts 2 -DelayMilliseconds 0 } | Should -Throw '*Group Policy*' }
+	}
+
+	It 'a setter whose change does not show reports failure and writes NO success event' {
+		Mock -ModuleName ConfigureDefender Add-MpPreference {}
+		Mock -ModuleName ConfigureDefender Get-MpComputerStatus { [PSCustomObject]@{ IsTamperProtected = $false } }
+		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ ExclusionPath = @() } }
+		Mock -ModuleName ConfigureDefender Confirm-CDChange { & (Get-Module ConfigureDefender) { param($D, $C) Invoke-CDReadBack -Description $D -Check $C -Attempts 1 -DelayMilliseconds 0 } $Description $Check }
+		{ Set-CDExclusionPath -Path 'C:\Tools\App' -Add } | Should -Throw 'Not confirmed:*'
+		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 0 -Exactly
+		Should -Invoke -ModuleName ConfigureDefender Write-MyCatchAudit -Times 0 -Exactly
+	}
+
+	It 'a setter whose change shows writes the success event' {
+		Mock -ModuleName ConfigureDefender Add-MpPreference {}
+		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ ExclusionPath = @('C:\Tools\App') } }
+		Mock -ModuleName ConfigureDefender Confirm-CDChange { & (Get-Module ConfigureDefender) { param($D, $C) Invoke-CDReadBack -Description $D -Check $C -Attempts 1 -DelayMilliseconds 0 } $Description $Check }
+		Set-CDExclusionPath -Path 'C:\Tools\App' -Add
+		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 1 -Exactly
+	}
+
+	It 'Set-CDThreatAction compares the number Defender now holds with the Microsoft value' {
+		Mock -ModuleName ConfigureDefender Set-MpPreference {}
+		Mock -ModuleName ConfigureDefender Get-MpComputerStatus { [PSCustomObject]@{ IsTamperProtected = $false } }
+		Mock -ModuleName ConfigureDefender Confirm-CDChange { & (Get-Module ConfigureDefender) { param($D, $C) Invoke-CDReadBack -Description $D -Check $C -Attempts 1 -DelayMilliseconds 0 } $Description $Check }
+		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ SevereThreatDefaultAction = 3 } }
+		{ Set-CDThreatAction -Level Severe -Action Remove } | Should -Not -Throw
+		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ SevereThreatDefaultAction = 2 } }
+		{ Set-CDThreatAction -Level Severe -Action Remove } | Should -Throw 'Not confirmed:*'
+	}
+}
+
+# ============================================================
+Describe 'Second external review: threat action and category tables' {
+	It 'Get-CDThreatActionValue uses the Microsoft numbers' {
+		$M = InModuleScope ConfigureDefender { Get-CDThreatActionValue }
+		$M['Default'] | Should -Be 0
+		$M['Clean'] | Should -Be 1
+		$M['Quarantine'] | Should -Be 2
+		$M['Remove'] | Should -Be 3
+		$M['Allow'] | Should -Be 6
+		$M['UserDefined'] | Should -Be 8
+		$M['NoAction'] | Should -Be 9
+		$M['Block'] | Should -Be 10
+	}
+
+	It 'Get-CDThreatAction reads back whatever Set-CDThreatAction wrote, for every action name' {
+		foreach ($Name in 'Default', 'Clean', 'Quarantine', 'Remove', 'Allow', 'UserDefined', 'NoAction', 'Block')
+		{
+			$Num = (InModuleScope ConfigureDefender { Get-CDThreatActionValue })[$Name]
+			Mock -ModuleName ConfigureDefender Get-MpPreference -MockWith ([scriptblock]::Create("[PSCustomObject]@{ SevereThreatDefaultAction = $Num; HighThreatDefaultAction = 0; ModerateThreatDefaultAction = 0; LowThreatDefaultAction = 0; UnknownThreatDefaultAction = 0 }"))
+			(Get-CDThreatAction | Where-Object Level -eq 'Severe').Action | Should -BeExactly $Name
+		}
+	}
+
+	It 'Get-CDThreatDetection maps CategoryID with the Microsoft MPTHREAT_CATEGORY table' {
+		Mock -ModuleName ConfigureDefender Get-MpThreat { [PSCustomObject]@{ ThreatID = 1; ThreatName = 'T'; SeverityID = 5; CategoryID = 8; IsActive = $false } }
+		Mock -ModuleName ConfigureDefender Get-MpThreatDetection { [PSCustomObject]@{ ThreatID = 1; ThreatStatusID = 4; CleaningActionID = 3; DetectionSourceTypeID = 1; CurrentThreatExecutionStatusID = 0; InitialDetectionTime = (Get-Date); ActionSuccess = $true; DomainUser = 'u'; ProcessName = 'p'; Resources = @('file:_C:\x'); DetectionID = 'a' } }
+		(Get-CDThreatDetection)[0].Category | Should -BeExactly 'Trojan'
+	}
+
+	It 'Get-CDThreatDetection reports a failed read instead of returning an empty list' {
+		Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
+		Mock -ModuleName ConfigureDefender Get-MpThreatDetection { throw 'access denied' }
+		{ Get-CDThreatDetection } | Should -Throw '*access denied*'
+	}
+}
+
+# ============================================================
+Describe 'Second external review: broad process and IP exclusions fail closed' {
+	It 'any wildcard in a process leaf is broad; a plain process name or exact path is not' {
+		InModuleScope ConfigureDefender {
+			Test-CDBroadExclusionPath -Path 'x*.exe' -Kind Process | Should -BeTrue
+			Test-CDBroadExclusionPath -Path 'C:\Tools\a?.exe' -Kind Process | Should -BeTrue
+			Test-CDBroadExclusionPath -Path 'C:\Tools\app.exe' -Kind Process | Should -BeFalse
+			Test-CDBroadExclusionPath -Path 'app.exe' -Kind Process | Should -BeFalse
+		}
+	}
+
+	It 'the folder part of a process path goes through the Path rules' {
+		InModuleScope ConfigureDefender {
+			Test-CDBroadExclusionPath -Path 'C:\*\*.exe' -Kind Process | Should -BeTrue
+			Test-CDBroadExclusionPath -Path 'C:\Users\*\x.exe' -Kind Process | Should -BeTrue
+			Test-CDBroadExclusionPath -Path 'C:\Windows\x.exe' -Kind Process | Should -BeTrue
+		}
+	}
+
+	It 'an IP exclusion is broad for any-address and very wide ranges, valid for a single host, and refused when it is not an IP' {
+		InModuleScope ConfigureDefender {
+			Test-CDBroadExclusionPath -Path '0.0.0.0/0' -Kind IpAddress | Should -BeTrue
+			Test-CDBroadExclusionPath -Path '::/0' -Kind IpAddress | Should -BeTrue
+			Test-CDBroadExclusionPath -Path '10.0.0.0/4' -Kind IpAddress | Should -BeTrue
+			Test-CDBroadExclusionPath -Path '10.1.2.3' -Kind IpAddress | Should -BeFalse
+			Test-CDBroadExclusionPath -Path '192.168.1.0/24' -Kind IpAddress | Should -BeFalse
+			Test-CDBroadExclusionPath -Path 'not an ip' -Kind IpAddress | Should -BeTrue
+		}
+	}
+
+	It 'Set-CDExclusionIpAddress refuses a non-IP and refuses 0.0.0.0/0 without -AllowBroad' {
+		Mock -ModuleName ConfigureDefender Add-MpPreference {}
+		{ Set-CDExclusionIpAddress -IpAddress 'hello' -Add } | Should -Throw 'Not added:*'
+		{ Set-CDExclusionIpAddress -IpAddress '0.0.0.0/0' -Add } | Should -Throw 'Not added:*AllowBroad*'
+		Should -Invoke -ModuleName ConfigureDefender Add-MpPreference -Times 0 -Exactly
+	}
+
+	It 'the broad test fails closed: its catch returns $true' {
+		$Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Script:ModulePath 'FunctionsWindows\Test-CDBroadExclusionPath.ps1'), [ref]$null, [ref]$null)
+		$Catch = $Ast.Find({ param($n) $n -is [System.Management.Automation.Language.CatchClauseAst] }, $true)
+		$Catch.Extent.Text | Should -Match 'return \$true'
+	}
+}
+
+# ============================================================
+Describe 'Second external review: the elevated process confirms risky changes' {
+	BeforeAll { Mock -ModuleName ConfigureDefender Write-MyCatchAudit {} }
+
+	It 'Get-CDRiskyChange lists exactly the protection-off changes' {
+		InModuleScope ConfigureDefender {
+			foreach ($N in 'DisableRealtimeMonitoring', 'DisableBehaviorMonitoring', 'DisableIOAVProtection', 'DisableScriptScanning', 'DisableBlockAtFirstSeen', 'DisableTamperProtection')
+			{ Get-CDRiskyChange -Name $N -Value $true | Should -Not -BeNullOrEmpty; Get-CDRiskyChange -Name $N -Value $false | Should -BeNullOrEmpty }
+			foreach ($N in 'MAPSReporting', 'PUAProtection', 'EnableControlledFolderAccess', 'EnableNetworkProtection')
+			{ Get-CDRiskyChange -Name $N -Value 0 | Should -Not -BeNullOrEmpty; Get-CDRiskyChange -Name $N -Value 1 | Should -BeNullOrEmpty }
+			Get-CDRiskyChange -Name 'DisableArchiveScanning' -Value $true | Should -BeNullOrEmpty
+		}
+	}
+
+	It 'turning real-time protection off is refused, and nothing is changed or audited, when the elevated dialog says No' {
+		Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $false }
+		Mock -ModuleName ConfigureDefender Set-MpPreference {}
+		{ Set-CDSetting -Name DisableRealtimeMonitoring -Value $true } | Should -Throw 'Not set:*'
+		Should -Invoke -ModuleName ConfigureDefender Set-MpPreference -Times 0 -Exactly
+		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 0 -Exactly
+	}
+
+	It 'a harmless setting does not ask' {
+		Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $false }
+		Mock -ModuleName ConfigureDefender Set-MpPreference {}
+		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ DisableArchiveScanning = $false } }
+		{ Set-CDSetting -Name DisableArchiveScanning -Value $false } | Should -Not -Throw
+		Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 0 -Exactly
+	}
+
+	It 'Controlled Folder Access and Network Protection off are refused when the dialog says No' {
+		Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $false }
+		Mock -ModuleName ConfigureDefender Set-MpPreference {}
+		{ Set-CDControlledFolderAccess -Disable } | Should -Throw 'Not set:*'
+		{ Set-CDNetworkProtection -Disable } | Should -Throw 'Not set:*'
+		Should -Invoke -ModuleName ConfigureDefender Set-MpPreference -Times 0 -Exactly
+	}
+
+	It 'a broad exclusion with -AllowBroad is refused when the elevated dialog says No, and added when it says Yes' {
+		Mock -ModuleName ConfigureDefender Add-MpPreference {}
+		Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $false }
+		{ Set-CDExclusionPath -Path 'C:\' -Add -AllowBroad } | Should -Throw 'Not added:*not confirmed*'
+		Should -Invoke -ModuleName ConfigureDefender Add-MpPreference -Times 0 -Exactly
+		Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $true }
+		{ Set-CDExclusionPath -Path 'C:\' -Add -AllowBroad } | Should -Not -Throw
+		Should -Invoke -ModuleName ConfigureDefender Add-MpPreference -Times 1 -Exactly
+	}
+
+	It 'a narrow exclusion never shows the dialog' {
+		Mock -ModuleName ConfigureDefender Add-MpPreference {}
+		Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $false }
+		{ Set-CDExclusionPath -Path 'C:\Tools\App' -Add } | Should -Not -Throw
+		Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 0 -Exactly
+	}
+
+	It 'a mode switch given as $false is refused (it would still run that action)' {
+		Mock -ModuleName ConfigureDefender Remove-MpPreference {}
+		Mock -ModuleName ConfigureDefender Add-MpPreference {}
+		{ Set-CDExclusionPath -Path 'C:\Tools\App' -Remove:$false } | Should -Throw 'Not changed:*'
+		Should -Invoke -ModuleName ConfigureDefender Remove-MpPreference -Times 0 -Exactly
+		Should -Invoke -ModuleName ConfigureDefender Add-MpPreference -Times 0 -Exactly
+	}
+}
+
+# ============================================================
+Describe 'Second external review: documents, task settings, GUI order and module name' {
+	BeforeAll { $Script:GuiDir = Join-Path $Script:ModulePath 'Scripts' }
+
+	It 'the elevated confirmation dialog is made visible from a hidden server process, answers No when it cannot be shown, and times out after 60 seconds' {
+		$T = Get-Content -LiteralPath (Join-Path $Script:ModulePath 'FunctionsWindows\Confirm-CDElevatedAction.ps1') -Raw
+		$T | Should -Match '\$TimeoutSeconds = 60'
+		$T | Should -Match 'ShowWindow\(\$Handle, 1\)'
+		$T | Should -Match 'IsWindowVisible'
+		$T | Should -Match 'SetForegroundWindow'
+		$T | Should -Match 'NotVisible''\] = \$true'
+	}
+
+	It 'the dialog asks for the foreground, falls back to sharing the input queue, and flashes the taskbar button; the GUI grants the server the foreground when a request starts' {
+		$T = Get-Content -LiteralPath (Join-Path $Script:ModulePath 'FunctionsWindows\Confirm-CDElevatedAction.ps1') -Raw
+		$T | Should -Match 'BringWindowToTop'
+		$T | Should -Match 'AttachThreadInput'
+		$T | Should -Match 'FlashWindowEx'
+		$H = Get-Content -LiteralPath (Join-Path $Script:GuiDir 'GUI-Helpers.ps1') -Raw
+		$H | Should -Match 'AllowSetForegroundWindow'
+		$H | Should -Match 'Grant-CDServerForeground \(\$Call'
+	}
+
+	It 'Copy-CDText copies nothing (and so never touches the clipboard) for empty text; the status bar has a visible Copy button' {
+		$Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Script:GuiDir 'GUI-Helpers.ps1'), [ref]$null, [ref]$null)
+		. ([scriptblock]::Create($Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Copy-CDText' }, $true).Extent.Text))
+		Copy-CDText '' | Should -BeFalse
+		Copy-CDText $null | Should -BeFalse
+		$G = Get-Content -LiteralPath (Join-Path $Script:GuiDir 'ConfigureDefenderGUI.ps1') -Raw
+		$G | Should -Match "CopyStatusLbl\.Text\s*=\s*'Copy'"
+		$G | Should -Match 'StatusBar\.ContextMenuStrip\s*='
+		# A ToolStripStatusLabel has no ContextMenuStrip property: setting it throws and stops the GUI from starting.
+		$G | Should -Not -Match 'StatusLabel\.ContextMenuStrip'
+		Add-Type -AssemblyName System.Windows.Forms
+		([type]'System.Windows.Forms.ToolStripStatusLabel').GetProperty('ContextMenuStrip') | Should -BeNullOrEmpty
+	}
+
+	It 'the status bar can be copied (right-click menu and double-click) and the GUI stays responsive while a request waits' {
+		$G = Get-Content -LiteralPath (Join-Path $Script:GuiDir 'ConfigureDefenderGUI.ps1') -Raw
+		$G | Should -Match 'Copy status message'
+		$G | Should -Match 'Copy full error list'
+		$G | Should -Match 'StatusBar\.ContextMenuStrip'
+		$H = Get-Content -LiteralPath (Join-Path $Script:GuiDir 'GUI-Helpers.ps1') -Raw
+		$H | Should -Match 'DoEvents'
+		$H | Should -Match 'Waiting for the administrator session'
+	}
+
+	It 'the README install step uses Program Files, not Documents' {
+		$T = Get-Content -LiteralPath (Join-Path $Script:ModulePath 'README.md') -Raw
+		$T | Should -Match 'Program Files\\WindowsPowerShell\\Modules\\ConfigureDefender'
+		$T | Should -Not -Match 'Documents\\WindowsPowerShell\\Modules\\ConfigureDefender'
+	}
+
+	It 'README and user guide say 17 ASR rules, not 16' {
+		foreach ($F in 'README.md', 'Docs\USERGUIDE.md')
+		{ (Get-Content -LiteralPath (Join-Path $Script:ModulePath $F) -Raw) | Should -Not -Match '\b16 (ASR|attack)' }
+	}
+
+	It 'the Set-CDCIVerbose watchdog task is created with battery-friendly settings' {
+		$T = Get-Content -LiteralPath (Join-Path $Script:ModulePath 'FunctionsWindows\Set-CDCIVerbose.ps1') -Raw
+		$T | Should -Match 'New-ScheduledTaskSettingsSet\s+-AllowStartIfOnBatteries\s+-DontStopIfGoingOnBatteries\s+-StartWhenAvailable'
+		$T | Should -Match 'Register-ScheduledTask[^\r\n]*-Settings'
+	}
+
+	It 'the Threat Actions and ASR tabs show the value read back from Defender, not the one requested' {
+		$T = Get-Content -LiteralPath (Join-Path $Script:GuiDir 'GUI-Tab-ThreatEvents.ps1') -Raw
+		$T | Should -Not -Match '\$Li\.SubItems\[1\]\.Text = \$Action'
+		$T | Should -Match 'Get-CDThreatAction'
+		(Get-Content -LiteralPath (Join-Path $Script:GuiDir 'GUI-Tab-ASR.ps1') -Raw) | Should -Not -Match '\$Li\.Text\s*=\s*\$Action'
+	}
+
+	It 'Add as Exclusion on the Events tab uses the shared validation and broad prompt' {
+		$T = Get-Content -LiteralPath (Join-Path $Script:GuiDir 'GUI-Tab-ThreatEvents.ps1') -Raw
+		$T | Should -Match "Confirm-ExclValue 'ASR'"
+		$T | Should -Match "Get-ExclRequest 'ASR'"
+	}
+
+	It 'blocked Smart App Control rows are coloured by a wildcard match, not the bare name' {
+		(Get-Content -LiteralPath (Join-Path $Script:GuiDir 'GUI-Tab-ThreatEvents.ps1') -Raw) | Should -Not -Match "EventType -eq 'Smart App Control'\)"
+	}
+
+	It 'the path advice no longer suggests %APPDATA%' {
+		(Get-Content -LiteralPath (Join-Path $Script:GuiDir 'GUI-Helpers.ps1') -Raw) | Should -Not -Match 'environment variable \(%APPDATA%'
+	}
+
+	It 'Trace-SmartAppControl does not start the app under test elevated' {
+		$T = Get-Content -LiteralPath (Join-Path $Script:GuiDir 'Trace-SmartAppControl.ps1') -Raw
+		$T | Should -Match 'trustlevel:0x20000'
+		$T | Should -Not -Match 'Start-Process -FilePath \$Path'
+	}
+
+	It 'InitialiseModule takes the module name from the manifest beside it, so a renamed folder still loads' {
+		$Src = Join-Path $Script:ModulePath 'InitialiseModule.psm1'
+		(Get-Content -LiteralPath $Src -Raw) | Should -Match "-Filter '\*\.psd1'"
+	}
+
+	It 'the IP kind maps to the IpAddress test kind in the GUI request and prompt' {
+		$T = Get-Content -LiteralPath (Join-Path $Script:GuiDir 'GUI-Helpers.ps1') -Raw
+		$T | Should -Match "'IP' \{ 'IpAddress' \}|-eq 'IP'\) \{ 'IpAddress' \}"
 	}
 }
 

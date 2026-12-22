@@ -101,7 +101,7 @@ function Test-CDBroadExclusionPath
 	#>
 	[CmdletBinding()]
 	[OutputType([bool])]
-	param([AllowEmptyString()][AllowNull()][string]$Path, [ValidateSet('Path', 'Extension', 'Process')][string]$Kind = 'Path')
+	param([AllowEmptyString()][AllowNull()][string]$Path, [ValidateSet('Path', 'Extension', 'Process', 'IpAddress')][string]$Kind = 'Path')
 
 	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	try
@@ -226,6 +226,64 @@ function Exit-GuiBusy
 # Requests to the elevated server: function calls only, never script text
 # ---------------------------------------------------------------------------
 
+function Copy-CDText
+{
+	<#
+		.SYNOPSIS
+		Puts text on the clipboard (retrying while another program holds it); returns True when it worked. Used by the status bar copy commands.
+	#>
+	[CmdletBinding()]
+	[OutputType([bool])]
+	param([AllowEmptyString()][AllowNull()][string]$Text)
+
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
+	if ([string]::IsNullOrEmpty($Text)) { return $false }
+	try
+	{
+		# copy = $true keeps the text after the GUI closes; 5 tries, 100 ms apart, because the clipboard is often briefly locked.
+		[System.Windows.Forms.Clipboard]::SetDataObject($Text, $true, 5, 100)
+		return $true
+	}
+	catch
+	{
+		Write-MyCatchAudit -Source 'Copy-CDText: copying text to the clipboard' -ErrorRecord $_
+		return $false
+	}
+}
+
+function Grant-CDServerForeground
+{
+	<#
+		.SYNOPSIS
+		Lets the elevated server bring its confirmation dialog to the front (Windows foreground lock); returns True when the grant was made.
+
+		.DESCRIPTION
+		AllowSetForegroundWindow works only while THIS process holds the foreground, so it is called when a request starts (the user has
+		just clicked in the GUI). It names the server process when its PID is in the response object (ServerPID), otherwise it allows any
+		process (ASFW_ANY) - the right lasts until the user next gives input to another window or the server takes the foreground.
+	#>
+	[CmdletBinding()]
+	[OutputType([bool])]
+	param([AllowNull()]$ServerPid)
+
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
+	try
+	{
+		if (-not ('CDNative.Fg' -as [type]))
+		{
+			Add-Type -Namespace CDNative -Name Fg -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int pid);'
+		}
+		$Target = -1
+		if ($null -ne $ServerPid -and [int]$ServerPid -gt 0) { $Target = [int]$ServerPid }
+		return [bool][CDNative.Fg]::AllowSetForegroundWindow($Target)
+	}
+	catch
+	{
+		Write-MyCatchAudit -Source 'Grant-CDServerForeground: allowing the elevated server to take the foreground' -ErrorRecord $_
+		return $false
+	}
+}
+
 function Invoke-CDRequest
 {
 	<#
@@ -269,7 +327,48 @@ function Invoke-CDRequest
 		if ($DO -is [System.Collections.IDictionary]) { $DO['Parameters'] = $Parameters }
 		elseif ($null -ne $DO.PSObject.Properties['Parameters']) { $DO.Parameters = $Parameters }
 		else { Add-Member -InputObject $DO -NotePropertyName 'Parameters' -NotePropertyValue $Parameters -Force }
-		$Function | Send-Request @Call
+		# In the GUI the send runs on a worker runspace while this thread keeps pumping messages, so the window stays responsive
+		# (and repaints) while the elevated server waits for the user's answer to a confirmation dialog. Without a form (tests, scripts) it is a plain call.
+		$NpMod = Get-Module NamedPipe
+		$SendBody = { param($Fn, $CallArgs) $Fn | Send-Request @CallArgs }
+		$SendCmd = Get-Command -Name Send-Request -ErrorAction SilentlyContinue
+		# A stand-in Send-Request (tests) is not NamedPipe's: it cannot run on a worker, so it is called directly.
+		if ($null -eq $Form -or $null -eq $NpMod -or $null -eq $SendCmd -or $SendCmd.ModuleName -ne 'NamedPipe') { return (& $SendBody $Function $Call) }
+		# A GUI Yes / No box that has just closed hands the focus back to the main form asynchronously. Let that settle first, so it cannot
+		# land on top of the server's dialog, then grant the server the foreground while this process still holds it.
+		for ($Settle = 0; $Settle -lt 6; $Settle++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 25 }
+		[void](Grant-CDServerForeground ($Call['DataObject'].ServerPID))
+		$WasEnabled = $Form.Enabled
+		$Worker = $null
+		try
+		{
+			$Worker = [powershell]::Create()
+			$null = $Worker.AddScript({ param($Np, $Body, $Fn, $CallArgs) Import-Module -Name $Np -ErrorAction Stop; & ([scriptblock]::Create($Body)) $Fn $CallArgs }).AddArgument((Join-Path $NpMod.ModuleBase 'NamedPipe.psd1')).AddArgument($SendBody.ToString()).AddArgument($Function).AddArgument($Call)
+			$Async = $Worker.BeginInvoke()
+			# Disabled while waiting so nothing can start a second request on the same pipe.
+			$Form.Enabled = $false
+			$Clock = [System.Diagnostics.Stopwatch]::StartNew()
+			$Told  = $false
+			while (-not $Async.IsCompleted)
+			{
+				[System.Windows.Forms.Application]::DoEvents()
+				if (-not $Told -and $Clock.Elapsed.TotalSeconds -ge 2 -and $null -ne $StatusLabel)
+				{
+					$StatusLabel.Text = 'Waiting for the administrator session... if a confirmation dialog is open, answer it there (it times out and refuses after 60 seconds).'
+					$Told = $true
+				}
+				Start-Sleep -Milliseconds 30
+			}
+			$Out = @($Worker.EndInvoke($Async))
+			if ($Worker.HadErrors -and $Worker.Streams.Error.Count -gt 0) { throw $Worker.Streams.Error[0].Exception }
+			if ($Out.Count -eq 1) { return $Out[0] }
+			return $Out
+		}
+		finally
+		{
+			$Form.Enabled = $WasEnabled
+			if ($Worker) { $Worker.Dispose() }
+		}
 	}
 	catch
 	{
@@ -459,7 +558,7 @@ function Test-ExclusionPath ([string]$Path)
 	}
 	if (-not (Test-CDExclusionPath $Path))
 	{
-		[System.Windows.Forms.MessageBox]::Show("'$Path' is not a valid exclusion path.`n`nPath must be absolute and start with a drive letter (C:\), UNC path (\\server\share\), or environment variable (%APPDATA%\).`nInvalid characters: < > `" |", 'Invalid Path', 'OK', 'Warning') | Out-Null
+		[System.Windows.Forms.MessageBox]::Show("'$Path' is not a valid exclusion path.`n`nPath must be absolute and start with a drive letter (C:\), UNC path (\\server\share\), or a system-wide environment variable (%ProgramFiles%\). Do not use per-user variables such as %APPDATA%: Defender expands them as the SYSTEM account, not as you.`nInvalid characters: < > `" |", 'Invalid Path', 'OK', 'Warning') | Out-Null
 		return $false
 	}
 
@@ -845,7 +944,7 @@ function Get-ExclRequest
 		$Type = $script:ExclTypes[$Category]
 		$Params = @{ ([string]$Type.Param) = $Value; ([string]$Verb) = $true }
 		# -AllowBroad means the caller has had the user confirm (Confirm-ExclValue); it is sent only when the value really is broad. The server refuses a broad Add without it.
-		if ($AllowBroad -and $Verb -eq 'Add' -and $Type.Kind -in 'Path', 'Extension', 'Process' -and (Test-CDBroadExclusionPath -Path $Value -Kind $Type.Kind)) { $Params['AllowBroad'] = $true }
+		if ($AllowBroad -and $Verb -eq 'Add' -and $Type.Kind -in 'Path', 'Extension', 'Process', 'IP' -and (Test-CDBroadExclusionPath -Path $Value -Kind $(if ($Type.Kind -eq 'IP') { 'IpAddress' } else { $Type.Kind }))) { $Params['AllowBroad'] = $true }
 		@{ Function = $Type.Set; Parameters = $Params }
 	}
 	catch
@@ -891,7 +990,7 @@ function Get-ExclValidation
 		'Path'
 		{
 			if (-not (Test-CDExclusionPath $Value))
-			{ return [PSCustomObject]@{ Title = 'Invalid Path'; Message = "'$Value' is not a valid exclusion path.`n`nPath must be absolute and start with a drive letter (C:\), UNC path (\\server\share\), or environment variable (%APPDATA%\).`nInvalid characters: < > `" |" } }
+			{ return [PSCustomObject]@{ Title = 'Invalid Path'; Message = "'$Value' is not a valid exclusion path.`n`nPath must be absolute and start with a drive letter (C:\), UNC path (\\server\share\), or a system-wide environment variable (%ProgramFiles%\). Do not use per-user variables such as %APPDATA%: Defender expands them as the SYSTEM account, not as you.`nInvalid characters: < > `" |" } }
 		}
 		'Process'
 		{
@@ -935,10 +1034,11 @@ function Confirm-ExclValue
 		return $false
 	}
 	$Kind = [string]$script:ExclTypes[$Category].Kind
-	if ($Kind -in 'Path', 'Extension', 'Process' -and (Test-CDBroadExclusionPath -Path $Value -Kind $Kind))
+	$BroadKind = if ($Kind -eq 'IP') { 'IpAddress' } else { $Kind }
+	if ($Kind -in 'Path', 'Extension', 'Process', 'IP' -and (Test-CDBroadExclusionPath -Path $Value -Kind $BroadKind))
 	{
 		$Answer = [System.Windows.Forms.MessageBox]::Show(
-			"'$Value' is a BROAD exclusion (a whole drive or share, a core system folder, a wide wildcard, an executable or script file type, or a general interpreter). It would exempt a large part of the system from Defender scanning.`n`nAdd this broad exclusion anyway?",
+			"'$Value' is a BROAD exclusion (a whole drive or share, a core system folder, a wide wildcard, an executable or script file type, a general interpreter, or a very wide IP range). It would exempt a large part of the system from Defender scanning.`n`nAdd this broad exclusion anyway?",
 			'Broad exclusion', 'YesNo', 'Warning', 'Button2')
 		return ($Answer -eq 'Yes')
 	}

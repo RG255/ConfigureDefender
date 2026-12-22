@@ -21,7 +21,7 @@ Function Set-CDExclusionExtension
 		Remove the extension from the exclusion list.
 
 		.PARAMETER AllowBroad
-		Add even when the entry is BROAD (see Test-CDBroadExclusionPath). Without it a broad entry is refused. Add only: not valid with -Remove.
+		Add even when the entry is BROAD (see Test-CDBroadExclusionPath). Without it a broad entry is refused. With it the elevated process asks Yes / No itself (default No; declined or timed out = refused). Add only: not valid with -Remove.
 	#>
 	[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
 		Justification = 'Set-CDExclusionExtension writes a file-extension exclusion - state change is the explicit purpose of this function.')]
@@ -48,6 +48,7 @@ Function Set-CDExclusionExtension
 	$Broad = $false
 	try
 	{
+		Assert-CDSwitchTrue -Bound $PSBoundParameters -Name 'Add', 'Remove'
 		switch ($PSCmdlet.ParameterSetName)
 		{
 			'Add'
@@ -55,13 +56,19 @@ Function Set-CDExclusionExtension
 				$Broad = Assert-CDExclusionPath -Path $Extension -Kind Extension -AllowBroad:$AllowBroad
 				if ($Broad) { Write-Warning "Broad exclusion: extension '$Extension' covers every file of that type." }
 				Add-MpPreference -ExclusionExtension $Extension
+				Confirm-CDChange -Description "extension exclusion '$Extension' added" -Check { Test-CDPreferenceEntry -Property ExclusionExtension -Value $Extension -Present $true -Normalize Extension }
 			}
-			'Remove' { $Verb = 'removed'; Remove-MpPreference -ExclusionExtension $Extension }
+			'Remove'
+			{
+				$Verb = 'removed'
+				Remove-MpPreference -ExclusionExtension $Extension
+				Confirm-CDChange -Description "extension exclusion '$Extension' removed" -Check { Test-CDPreferenceEntry -Property ExclusionExtension -Value $Extension -Present $false -Normalize Extension }
+			}
 		}
 	}
 	catch
 	{
-		if ($_.Exception.Message -notlike 'Not added:*') { Write-MyCatchAudit -Source 'Set-CDExclusionExtension: writing extension exclusion' -ErrorRecord $_ }
+		if ($_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDExclusionExtension: writing extension exclusion' -ErrorRecord $_ }
 		throw
 	}
 

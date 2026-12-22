@@ -14,14 +14,14 @@ A WinForms GUI front-end (`Scripts\ConfigureDefenderGUI.ps1`) provides a visual 
 Write operations that require elevation are routed through a NamedPipe elevated server process.
 
 **Key features:**
-- Read current ASR rule states (all 16 known rules)
+- Read current ASR rule states (all 17 known rules)
 - Read and modify ASR exclusions
 - Read and modify Controlled Folder Access protected folders and allowed applications
 - Read and modify Network Protection state
 - Inspect Defender event log (ASR and CFA violations)
 - GUI front-end with elevation via NamedPipe (no UAC prompt on each action)
 
-**Dependencies:** NamedPipe module v0.21 (pinned: `RequiredVersion = '0.21'` in the manifest), PowerShell 5.1+, Windows only.
+**Dependencies:** NamedPipe module v0.22 (pinned: `RequiredVersion = '0.22'` in the manifest), PowerShell 5.1+, Windows only.
 NamedPipe 0.17 and later check every line sent between the GUI and the elevated server (length, an authentication code and a request
 id), so a damaged, forged or replayed message is refused with an error beginning `Pipe frame rejected`. That should never appear in
 normal use; if it does, see the NamedPipe user guide. NamedPipe 0.18 also checks that the elevated process serving the pipe is the one
@@ -161,6 +161,8 @@ set `Mode` to `'Audit'` and open a new elevated session: use every GUI tab and e
 4516, 4518 or 4519 entries for ConfigureDefender sessions. Then list what is missing and set `Mode` back to `'Enforce'`.
 Your own scripts that send requests to the pipe must use function calls for the listed functions; script text is refused under Enforce.
 
+If `RequestPolicy.psd1` is missing from the installed module folder, NamedPipe would run the elevated server with no restrictions at all (event 4519). NamedPipe 0.22 can refuse instead, and ConfigureDefender asks for that (`RequestPolicy = @{ RequirePolicyFile = $true }` in the session options): with no file the server refuses every request (event 4516). ConfigureDefender also refuses to open the elevated session in that case, before any UAC prompt, with the message that the policy file is missing and the module should be reinstalled. Reinstall (deploy) the module to restore the file.
+
 **Message size.** Requests and responses are limited by NamedPipe's `MaxMessageSize` (default about 268 million
 characters). An optional machine-wide file `PipeOptions.psd1` in a `ConfigureDefender` folder under the common application data
 folder (`C:\ProgramData` on a default install) may lower it:
@@ -178,7 +180,7 @@ with NamedPipe's own serializer.
 
 ### Get-CDASRRule
 
-Returns all 16 known ASR rules with their current states. No elevation required.
+Returns all 17 known ASR rules with their current states. No elevation required.
 
 ```powershell
 Get-CDASRRule
@@ -386,7 +388,7 @@ Set-CDASRRule -GUID 'be9ba2d9-...' -Action Blocked
 # Add a rule (same as Change in practice)
 Set-CDASRRule -GUID 'be9ba2d9-...' -Action Audit -Add
 
-# Add all 16 known rules at once
+# Add all 17 known rules at once
 Set-CDASRRule -AddAll -Action Audit
 
 # Remove a specific rule
@@ -404,7 +406,7 @@ Set-CDASRRule -RemoveAll
 |-----|----------------|-------------|
 | Change | GUID, Action | Change an existing rule (default) |
 | Add | GUID, Action, -Add | Add a rule |
-| AddAll | Action, -AddAll | Add all 16 rules with the same action |
+| AddAll | Action, -AddAll | Add all 17 rules with the same action |
 | Remove | -RemoveGUID | Remove one rule by GUID |
 | RemoveAll | -RemoveAll | Remove all currently configured rules |
 
@@ -414,7 +416,7 @@ Set-CDASRRule -RemoveAll
 
 Adds or removes an ASR exclusion path.
 
-On Add the path must not be empty or whitespace, must not contain < > " | or control characters, and may be at most 32767 characters (the same rule as Set-CDExclusionPath). Remove has no such check, so an existing entry can always be removed.
+On Add the path must not be empty or only spaces, must not contain < > " | or control characters, and may be at most 32767 characters (the same rule as Set-CDExclusionPath). Remove has no such check, so an existing entry can always be removed.
 
 ```powershell
 Set-CDASRExclusion -Path 'C:\MyApp\'           # Add (default)
@@ -506,14 +508,14 @@ Events tab **Log** toggle calls this; you rarely need it directly.
 
 ## Data Structures
 
-### ASRRules (16 entries)
+### ASRRules (17 entries)
 
 Ordered hashtable mapping GUID -> description. Used internally by `Get-CDASRRule` and
 `Set-CDASRRule -AddAll`. All GUIDs are lowercase.
 
 ```powershell
 # Access from within the module scope:
-$script:ASRRules    # ordered hashtable, 16 entries
+$script:ASRRules    # ordered hashtable, 17 entries
 ```
 
 ### ASROptions (bidirectional)
@@ -596,6 +598,30 @@ To review or change the two lists (extensions, processes), edit the top of `Func
 the same file. In the GUI, adding or editing any such entry on the Exclusions tab asks "Add this broad exclusion anyway?" (default **No**); the
 GUI sends `-AllowBroad` only after you answer Yes. From the command line, without `-AllowBroad` the function stops with a message that names the
 switch; with it the entry is added with a warning and the event log entry is marked `(BROAD)`.
+
+Further rules: a **process** with ANY wildcard in the file name is broad (`x*.exe`), and its folder part goes through the Path rules
+(`C:\*\*.exe`, `C:\Users\*\x.exe`). An **IP exclusion** must be an IP address or CIDR range (checked by the server); `0.0.0.0`, `::`, `0.0.0.0/0`,
+`::/0` and any IPv4 range wider than /8 or IPv6 range wider than /16 are broad. The test fails closed: if it cannot decide, the entry counts as broad.
+
+### Confirmation in the elevated session, and read-back
+
+Two safeguards sit in the elevated server, so they also apply to a request that skips the GUI:
+
+- **Confirmation dialog.** The server shows a topmost Yes / No dialog (default **No**; no answer within 60 seconds counts as No; if the dialog cannot be made visible the answer is No at once) before it (a) adds a
+  broad exclusion with `-AllowBroad`, or (b) lowers protection with `Set-CDSetting`, `Set-CDControlledFolderAccess` or `Set-CDNetworkProtection`:
+  real-time protection, behavior monitoring, IOAV (downloads and attachments), script scanning, block at first seen, Tamper Protection set off,
+  and MAPS, PUA protection, Controlled Folder Access or Network Protection set to 0 (off). On No the change is not made and nothing is audited.
+  The GUI still asks its own question first, so you answer twice; the elevated dialog is the authoritative one (it also appears at an elevated
+  console). The list is in `FunctionsWindows\Get-CDRiskyChange.ps1`. Without a desktop session the answer is No.
+- **Read-back.** After every change the server re-reads Defender (up to 4 times, 250 ms apart). The event log entry is written and success is
+  reported only when the change is visible; otherwise the message starts "Not confirmed:" and names Tamper Protection (when it is on) or Group
+  Policy. The GUI then refreshes from Defender and shows what is really set.
+- **While you decide.** The GUI stays responsive (it is disabled, not frozen) and, after 2 seconds, the status bar says "Waiting for the
+  administrator session... answer it there". The dialog is a separate topmost window whose title starts "ConfigureDefender -"; look at the taskbar if
+  it is behind something. If you answer No, or 60 seconds pass, the status bar shows the "Not added:" / "Not set:" refusal in red.
+- **Copying the status bar.** Right-click the status bar for "Copy status message" or "Copy full error list" (the text of the hover tooltip), or
+  double-click it to copy the message.
+- A mode switch given as `$false` (for example `-Remove:$false`) is refused ("Not changed:"), because PowerShell would still run that action.
 
 ### Application event log entries
 
@@ -903,7 +929,7 @@ Get-CDThreatAction
 
 **Output:** `PSCustomObject[]` with Level, Property, Value (int), Action (string) for Severe, High, Moderate, Low, Unknown.
 
-Valid Action strings: `Clean`, `Quarantine`, `Remove`, `Allow`, `UserDefined`, `NoAction`, `Block`.
+Valid Action strings: `Default`, `Clean`, `Quarantine`, `Remove`, `Allow`, `UserDefined`, `NoAction`, `Block`. They map to Microsoft's numbers 0 Default, 1 Clean, 2 Quarantine, 3 Remove, 6 Allow, 8 UserDefined, 9 NoAction, 10 Block; a number outside that list is shown as `Unknown (n)`.
 
 ---
 
@@ -1050,7 +1076,7 @@ a dropped session transparently.
 
 ### "Module not found" in elevated server
 Ensure ConfigureDefender is deployed to a path in `$env:PSModulePath` (e.g.
-`C:\Program Files\WindowsPowerShell\Modules\ConfigureDefender\0.6\`). NamedPipe 0.21 must be installed beside it.
+`C:\Program Files\WindowsPowerShell\Modules\ConfigureDefender\0.6\`). NamedPipe 0.22 must be installed beside it.
 
 ### Get-CDEvent returns nothing (or the Events tab / SAC filter is empty)
 The event log query defaults to events since the last boot. Use `-Since` with an earlier
