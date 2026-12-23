@@ -47,7 +47,10 @@
 	}
 	catch
 	{
-		Write-MyCatchAudit -Source 'Start-ConfigureDefenderGUI: launching GUI script' -ErrorRecord $_
-		throw
+		# The GUI script removes and re-imports this module, so the audit helper may no longer resolve here; a failure of the
+		# audit must never replace the real launch error the user needs to see.
+		$LaunchError = $_
+		if (Get-Command -Name Write-MyCatchAudit -ErrorAction SilentlyContinue) { Write-MyCatchAudit -Source 'Start-ConfigureDefenderGUI: launching GUI script' -ErrorRecord $LaunchError }
+		throw $LaunchError
 	}
 }

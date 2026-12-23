@@ -10,27 +10,16 @@ $ASRActionHandler = {
 	try
 	{
 		$SRP      = Get-CDSRP
-		$Ok       = 0
-		$ErrCount = 0
-		foreach ($Li in $Selected)
-		{
-			$GUID = $Li.Tag
-			$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDASRRule' -Parameters @{ GUID = [string]$GUID; Action = [string]$Action }
-			if ($SRP.DataObject.Error)
-			{
-				$ErrCount++
-				$StatusLabel.Text = "Error on $GUID : $($SRP.DataObject.Error)"
-			}
-			else
-			{
-				$Ok++
-			}
-		}
+		$Guids    = @($Selected | ForEach-Object { [string]$_.Tag })
+		# The whole selection is ONE request, so a confirmation lists every lowering change and No applies none of them.
+		$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDASRRule' -Parameters @{ GUID = [string[]]$Guids; Action = [string]$Action }
+		$Failed = $null
+		if ($SRP.DataObject.Error) { $Failed = [string]$SRP.DataObject.Error }
 		$Now = @{}; foreach ($R in @(Get-CDASRRule)) { $Now[[string]$R.GUID] = [string]$R.Action }; foreach ($Row in $LvASR.Items) { if ($Now.ContainsKey([string]$Row.Tag)) { $Row.Text = $Now[[string]$Row.Tag]; $Row.ForeColor = Get-ASRItemColor $Now[[string]$Row.Tag] } }
-		if ($ErrCount -eq 0)
-		{ $StatusLabel.Text = "$Ok rule(s) set to $Action." }
+		if (-not $Failed)
+		{ $StatusLabel.Text = "$($Guids.Count) rule(s) set to $Action." }
 		else
-		{ $StatusLabel.Text = "$Ok set to $Action, $ErrCount error(s)." }
+		{ $StatusLabel.Text = "NOT applied, none of the $($Guids.Count) selected rule(s) was changed: $Failed" }
 	}
 	catch { $StatusLabel.Text = 'Error: ' + $_.Exception.Message }
 }

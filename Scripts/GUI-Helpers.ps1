@@ -251,6 +251,20 @@ function Copy-CDText
 	}
 }
 
+function Test-CDRequestBusy
+{
+	<#
+		.SYNOPSIS
+		True while a request to the elevated server is in flight (Invoke-CDRequest pumps window messages while it waits, so a timer can fire then).
+	#>
+	[CmdletBinding()]
+	[OutputType([bool])]
+	param()
+
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
+	return [bool]$script:CDRequestBusy
+}
+
 function Grant-CDServerForeground
 {
 	<#
@@ -317,6 +331,7 @@ function Invoke-CDRequest
 	)
 
 	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
+	if ($script:CDRequestBusy) { throw 'Another request to the administrator session is still running. Wait for it to finish and try again.' }
 	try
 	{
 		$Call = @{}
@@ -334,19 +349,21 @@ function Invoke-CDRequest
 		$SendCmd = Get-Command -Name Send-Request -ErrorAction SilentlyContinue
 		# A stand-in Send-Request (tests) is not NamedPipe's: it cannot run on a worker, so it is called directly.
 		if ($null -eq $Form -or $null -eq $NpMod -or $null -eq $SendCmd -or $SendCmd.ModuleName -ne 'NamedPipe') { return (& $SendBody $Function $Call) }
-		# A GUI Yes / No box that has just closed hands the focus back to the main form asynchronously. Let that settle first, so it cannot
-		# land on top of the server's dialog, then grant the server the foreground while this process still holds it.
-		for ($Settle = 0; $Settle -lt 6; $Settle++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 25 }
-		[void](Grant-CDServerForeground ($Call['DataObject'].ServerPID))
+		# The form is disabled and the busy flag set BEFORE anything is pumped, so no click, double-click or timer can start a second
+		# request on the same pipe while this one waits (a timer that finds the flag set retries later: Test-CDRequestBusy).
 		$WasEnabled = $Form.Enabled
 		$Worker = $null
+		$Form.Enabled = $false
+		$script:CDRequestBusy = $true
 		try
 		{
+			# A GUI Yes / No box that has just closed hands the focus back to the main form asynchronously. Let that settle first, so it cannot
+			# land on top of the server's dialog, then grant the server the foreground while this process still holds it.
+			for ($Settle = 0; $Settle -lt 6; $Settle++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 25 }
+			[void](Grant-CDServerForeground ($Call['DataObject'].ServerPID))
 			$Worker = [powershell]::Create()
 			$null = $Worker.AddScript({ param($Np, $Body, $Fn, $CallArgs) Import-Module -Name $Np -ErrorAction Stop; & ([scriptblock]::Create($Body)) $Fn $CallArgs }).AddArgument((Join-Path $NpMod.ModuleBase 'NamedPipe.psd1')).AddArgument($SendBody.ToString()).AddArgument($Function).AddArgument($Call)
 			$Async = $Worker.BeginInvoke()
-			# Disabled while waiting so nothing can start a second request on the same pipe.
-			$Form.Enabled = $false
 			$Clock = [System.Diagnostics.Stopwatch]::StartNew()
 			$Told  = $false
 			while (-not $Async.IsCompleted)
@@ -367,6 +384,7 @@ function Invoke-CDRequest
 		finally
 		{
 			$Form.Enabled = $WasEnabled
+			$script:CDRequestBusy = $false
 			if ($Worker) { $Worker.Dispose() }
 		}
 	}
@@ -444,7 +462,14 @@ function Get-CDStatusSummary
 
 	$Cause = ''
 	$Found = [regex]::Matches($Text, '(?ms)^\s*Message\s*:\s*(.*?)(?=^\s*(?:Command Path|Exception Type|Target Object|Full Error ID|Full Error Reason|Stack Trace|Line No\.|Offset|Line)\s*:|^\s*_{5,}|\z)')
-	$Messages = @($Found | ForEach-Object { ($_.Groups[1].Value -replace '\s+', ' ').Trim() } | Where-Object { $_ })
+	$Messages = @($Found | ForEach-Object { ($_.Groups[1].Value -replace '\s+', ' ').Trim() } | Where-Object { $_ } | Select-Object -Unique)
+	# Drop a wrapper ('Exception calling "Invoke" with "0" argument(s): "<inner>"') when its inner text is another message in the list;
+	# a wrapper whose inner text appears nowhere else is kept, so nothing is lost.
+	$Messages = @($Messages | Where-Object {
+			$M = $_
+			if ($M -match '^Exception calling "[^"]*" with "\d+" argument\(s\): "(.*)"\.?$') { $Inner = $Matches[1].Trim(); -not @($Messages | Where-Object { $_ -ne $M -and $_.Trim() -eq $Inner }).Count }
+			else { $true }
+		})
 	if ($Messages.Count -gt 0)
 	{
 		$Direct = @($Messages | Where-Object { $_ -notmatch '^Exception calling' })
@@ -455,6 +480,10 @@ function Get-CDStatusSummary
 		$Next  = [string]($Lines | Select-Object -Skip 1 | Where-Object { $_.Trim() } | Select-Object -First 1)
 		$Cause = ($Next -replace '\s+', ' ').Trim()
 	}
+
+	# A refusal can arrive twice (the server's own message and the pipe wrapper's copy of it): show it once.
+	if ($Cause -and ($Cause -eq $Prefix -or $Prefix.Contains($Cause))) { $Cause = '' }
+	elseif ($Cause -and $Cause.Contains($Prefix)) { $Prefix = '' }
 
 	$Summary = (($Prefix, $Cause | Where-Object { $_ }) -join ' ').Trim()
 	if ($Summary.Length -gt $ShortenTo) { $Summary = $Summary.Substring(0, $ShortenTo - 3) + '...' }
@@ -485,7 +514,14 @@ function Get-CDStatusDetail
 	if ([string]::IsNullOrEmpty($Text)) { return '' }
 	$Lines  = @($Text -split "\r?\n")
 	$Found  = [regex]::Matches($Text, '(?ms)^\s*Message\s*:\s*(.*?)(?=^\s*(?:Command Path|Exception Type|Target Object|Full Error ID|Full Error Reason|Stack Trace|Line No\.|Offset|Line)\s*:|^\s*_{5,}|\z)')
-	$Messages = @($Found | ForEach-Object { ($_.Groups[1].Value -replace '\s+', ' ').Trim() } | Where-Object { $_ })
+	$Messages = @($Found | ForEach-Object { ($_.Groups[1].Value -replace '\s+', ' ').Trim() } | Where-Object { $_ } | Select-Object -Unique)
+	# Drop a wrapper ('Exception calling "Invoke" with "0" argument(s): "<inner>"') when its inner text is another message in the list;
+	# a wrapper whose inner text appears nowhere else is kept, so nothing is lost.
+	$Messages = @($Messages | Where-Object {
+			$M = $_
+			if ($M -match '^Exception calling "[^"]*" with "\d+" argument\(s\): "(.*)"\.?$') { $Inner = $Matches[1].Trim(); -not @($Messages | Where-Object { $_ -ne $M -and $_.Trim() -eq $Inner }).Count }
+			else { $true }
+		})
 
 	if ($Messages.Count -eq 0)
 	{

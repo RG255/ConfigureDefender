@@ -10,7 +10,7 @@ Function Set-CDThreatAction
 		Each successful change is recorded in the Application event log (source ConfigureDefender, event 4008 (default action changed)) with the names or paths involved, never a secret.
 
 		.PARAMETER Level
-		The threat severity level: Severe, High, Moderate, Low, or Unknown.
+		The threat severity level: Severe, High, Moderate, Low, or Unknown, or several of them: they are changed in ONE request with ONE confirmation.
 
 		.PARAMETER Action
 		The action to take: Clean, Quarantine, Remove, Allow, UserDefined, NoAction, or Block.
@@ -22,7 +22,7 @@ Function Set-CDThreatAction
 	(
 		[Parameter(Mandatory)]
 		[ValidateSet('Severe', 'High', 'Moderate', 'Low', 'Unknown')]
-		[string]$Level,
+		[string[]]$Level,
 
 		[Parameter(Mandatory)]
 		[ValidateSet('Default', 'Clean', 'Quarantine', 'Remove', 'Allow', 'UserDefined', 'NoAction', 'Block')]
@@ -43,17 +43,42 @@ Function Set-CDThreatAction
 
 		# Set-MpPreference's -XxxThreatDefaultAction parameters take the action NAME ($Action already matches those names via
 		# ValidateSet above). The number used for the read-back comes from the shared table, the same one Get-CDThreatAction reads.
-		$Prop = $PropertyMap[$Level]
-		$Want = [int](Get-CDThreatActionValue)[$Action]
-		$Params = @{ $Prop = $Action }
+		$Levels = @($Level | Select-Object -Unique)
+		$Want   = [int](Get-CDThreatActionValue)[$Action]
+		# Allow and NoAction let a detected threat stay: that LOWERS protection, so every level that would be lowered is listed in ONE
+		# confirmation before anything is written (default No; No changes none of the levels). A level already at that value asks nothing.
+		# Every other action keeps or raises protection.
+		if ($Action -in 'Allow', 'NoAction')
+		{
+			$Pref = $null
+			try { $Pref = Get-MpPreference -ErrorAction Stop }
+			catch { Write-MyCatchAudit -Source 'Set-CDThreatAction: reading the current action' -ErrorRecord $_ }
+			$Lines = New-Object System.Collections.Generic.List[string]
+			foreach ($Lv in $Levels)
+			{
+				$P = $PropertyMap[$Lv]
+				$Old = $null
+				if ($Pref -and $Pref.PSObject.Properties[$P]) { $Old = [int]$Pref.$P }
+				if ($Old -eq $Want) { continue }
+				$OldText = if ($null -ne $Old) { (Get-CDThreatActionValue).GetEnumerator() | Where-Object { [int]$_.Value -eq $Old } | Select-Object -First 1 -ExpandProperty Key } else { '(unknown)' }
+				$Lines.Add(('{0}-severity threat action ({1}): {2} -> {3}, a detected threat is left in place' -f $Lv, $P, $(if ($OldText) { $OldText } else { $Old }), $Action))
+			}
+			if (-not (Confirm-CDLowering -Lines $Lines.ToArray() -Title 'ConfigureDefender - lower protection'))
+			{ throw "Not set: the $($Levels -join ', ')-severity threat action was not changed to $Action because the confirmation in the elevated session was declined or timed out." }
+		}
+		$Params = @{}
+		foreach ($Lv in $Levels) { $Params[$PropertyMap[$Lv]] = $Action }
 		Set-MpPreference @Params -ErrorAction Stop
-		Confirm-CDChange -Description "$Level-severity default action set to $Action" -Check { [int](Get-MpPreference -ErrorAction Stop).$Prop -eq $Want }
+		foreach ($Lv in $Levels)
+		{
+			$Prop = $PropertyMap[$Lv]
+			Confirm-CDChange -Description "$Lv-severity default action set to $Action" -Check { [int](Get-MpPreference -ErrorAction Stop).$Prop -eq $Want }
+		}
 	}
 	catch
 	{
 		if ($_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDThreatAction: writing threat-action preference' -ErrorRecord $_ }
 		throw
 	}
-
-	Write-CDAuditEvent -EventId 4008 -Message ("Defender {0}-severity threat default action set to {1}" -f $Level, $Action)
+	Write-CDAuditEvent -EventId 4008 -Message ("Defender {0}-severity threat default action set to {1}" -f ($Levels -join ', '), $Action)
 }

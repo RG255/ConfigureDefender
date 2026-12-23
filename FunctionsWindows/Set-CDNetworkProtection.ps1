@@ -41,10 +41,14 @@ Function Set-CDNetworkProtection
 	{
 		Assert-CDSwitchTrue -Bound $PSBoundParameters -Name 'Enable', 'Audit', 'Disable'
 		$Value = switch ($Mode) { 'Enable' { 1 } 'Audit' { 2 } 'Disable' { 0 } }
-		# Switching it OFF lowers protection: the elevated process asks Yes / No itself (default No).
-		$Risk = Get-CDRiskyChange -Name 'EnableNetworkProtection' -Value $Value
-		if ($Risk -and -not (Confirm-CDElevatedAction -Title 'ConfigureDefender - turn protection off' -Message "Turn off Network Protection in Microsoft Defender?`r`n`r`nChoose No unless you asked for this just now."))
-		{ throw 'Not set: Network Protection was not switched off because the confirmation in the elevated session was declined or timed out.' }
+		# Disable and Audit LOWER protection unless it is already that low: the elevated process asks Yes / No itself (default No)
+		# before writing. Enable never asks.
+		$HaveCurrent = $false; $Current = $null
+		try { $Current = (Get-MpPreference -ErrorAction Stop).EnableNetworkProtection; $HaveCurrent = ($null -ne $Current) }
+		catch { Write-MyCatchAudit -Source 'Set-CDNetworkProtection: reading the current state' -ErrorRecord $_ }
+		$Risk = if ($HaveCurrent) { Get-CDRiskyChange -Name 'EnableNetworkProtection' -Value $Value -Current $Current } else { Get-CDRiskyChange -Name 'EnableNetworkProtection' -Value $Value }
+		if ($Risk -and -not (Confirm-CDLowering -Lines @(('Network Protection: {0} -> {1}' -f $(if ($HaveCurrent) { $Current } else { '(unknown)' }), $Value)) -Title 'ConfigureDefender - lower protection'))
+		{ throw "Not set: Network Protection was not changed to $Mode because the confirmation in the elevated session was declined or timed out." }
 		Set-MpPreference -EnableNetworkProtection $Value -ErrorAction Stop
 		Confirm-CDChange -Description "Network Protection set to $Mode" -Check { [int](Get-MpPreference -ErrorAction Stop).EnableNetworkProtection -eq $Value }
 	}

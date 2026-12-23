@@ -72,24 +72,24 @@ Function Confirm-CDElevatedAction
 		$Form.MaximizeBox     = $false
 		$Form.MinimizeBox     = $false
 		$Form.ShowInTaskbar   = $true
-		$Form.ClientSize      = New-Object System.Drawing.Size(520, 200)
+		$Form.ClientSize      = New-Object System.Drawing.Size(560, 380)
 
 		$Label           = New-Object System.Windows.Forms.Label
 		$Label.Text      = $Message
 		$Label.Location  = New-Object System.Drawing.Point(12, 12)
-		$Label.Size      = New-Object System.Drawing.Size(496, 140)
+		$Label.Size      = New-Object System.Drawing.Size(536, 320)
 		$Form.Controls.Add($Label)
 
 		$BtnNo              = New-Object System.Windows.Forms.Button
 		$BtnNo.Text         = 'No'
 		$BtnNo.DialogResult = [System.Windows.Forms.DialogResult]::No
-		$BtnNo.Location     = New-Object System.Drawing.Point(428, 160)
+		$BtnNo.Location     = New-Object System.Drawing.Point(468, 340)
 		$Form.Controls.Add($BtnNo)
 
 		$BtnYes              = New-Object System.Windows.Forms.Button
 		$BtnYes.Text         = 'Yes'
 		$BtnYes.DialogResult = [System.Windows.Forms.DialogResult]::Yes
-		$BtnYes.Location     = New-Object System.Drawing.Point(340, 160)
+		$BtnYes.Location     = New-Object System.Drawing.Point(380, 340)
 		$Form.Controls.Add($BtnYes)
 
 		$Form.AcceptButton = $BtnNo

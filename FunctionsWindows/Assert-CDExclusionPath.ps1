@@ -64,12 +64,15 @@ Function Assert-CDExclusionPath
 			if ($Valid -and $null -ne $Prefix) { $Valid = ($Prefix -le $(if ($Addr.AddressFamily -eq 'InterNetwork') { 32 } else { 128 })) }
 			if (-not $Valid) { throw "Not added: '$Path' is not an IP address or CIDR range (for example 192.168.1.1 or 10.0.0.0/8)." }
 		}
-		$Broad = Test-CDBroadExclusionPath -Path $Path -Kind $Kind
+		$Shown = Resolve-CDPromptPath -Path $Path
+		# Judged as sent AND as resolved ("C:\Tools\..\Windows" is the Windows folder), so a dotted path cannot dodge the check.
+		$Broad = (Test-CDBroadExclusionPath -Path $Path -Kind $Kind) -or ($Shown -ne $Path -and $Kind -in 'Path', 'Process' -and (Test-CDBroadExclusionPath -Path $Shown -Kind $Kind))
 		if ($Broad -and -not $AllowBroad)
 		{
 			throw "Not added: '$Path' is a broad $($Kind.ToLowerInvariant()) exclusion (a whole drive or share, a core system folder, a wide wildcard, an executable or script file type, a general interpreter or a very wide address range) and would exempt a large part of the system from Defender scanning. Add -AllowBroad to add it anyway."
 		}
-		if ($Broad -and -not (Confirm-CDElevatedAction -Title 'ConfigureDefender - broad exclusion' -Message ("Add this BROAD {0} exclusion to Microsoft Defender?`r`n`r`n{1}`r`n`r`nIt would exempt a large part of the system from scanning. Choose No unless you asked for this just now." -f $Kind.ToLowerInvariant(), $Path)))
+		$Resolved = Resolve-CDPromptPath -Path $Path -MaxLength 2000
+		if ($Broad -and -not (Confirm-CDElevatedAction -Title 'ConfigureDefender - broad exclusion' -Message ("Add this BROAD {0} exclusion to Microsoft Defender?`r`n`r`n{1}{2}`r`n`r`nIt would exempt a large part of the system from scanning. Choose No unless you asked for this just now." -f $Kind.ToLowerInvariant(), $Shown, $(if ($Resolved -ne $Path) { "`r`n(as sent: " + (Resolve-CDPromptPath -Path $Path -MaxLength 120 -ShortenOnly) + ')' } else { '' }))))
 		{ throw "Not added: the broad $($Kind.ToLowerInvariant()) exclusion '$Path' was not confirmed in the elevated session (declined or timed out)." }
 		return $Broad
 	}

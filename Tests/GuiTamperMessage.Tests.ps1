@@ -36,7 +36,7 @@ Describe 'Settings tab Tamper Protection message' {
 		# the report wraps long lines at the console width and indents the continuation
 		$Report = "Error No1`n     Message           : " + ($Message -replace '(.{60}) ', "`$1`n                         ") + "`n`n_______`nError No2`n     Message : Exception calling Invoke"
 		(($Report -replace '\s+', ' ') -match $Script:Pattern) | Should -BeTrue
-		$Matches[1] | Should -Be $Message
+		$Matches[1] | Should -Be ($Message -replace '^Not confirmed: ', '')   # the read-back wording starts with "Not confirmed: "
 	}
 
 	It 'the pattern does not match the generic wording' {

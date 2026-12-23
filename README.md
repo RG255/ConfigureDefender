@@ -1,4 +1,4 @@
-# ConfigureDefender
+﻿# ConfigureDefender
 
 A PowerShell module for managing Microsoft Defender configuration on Windows 10/11.
 
@@ -15,7 +15,7 @@ A PowerShell module for managing Microsoft Defender configuration on Windows 10/
 - WinForms GUI front-end - no PowerShell experience required
 - Write operations routed through a persistent elevated NamedPipe server (single UAC prompt per session)
 - Every change the module makes to Defender is recorded in the Application event log (source `ConfigureDefender`, events 4001-4009)
-- Safety checks in the GUI: Rm Missing lists the entries and asks first; a broad exclusion (a whole drive or share, a core system folder, a wide wildcard, an executable or script file type, a general interpreter or shell) asks first, and the elevated server refuses it unless `-AllowBroad` is given and then asks Yes / No itself (default No), as it does before turning protection off; every change is read back from Defender before it is reported as done
+- Safety checks in the GUI: Rm Missing lists the entries and asks first; a broad exclusion (a whole drive or share, a core system folder, a wide wildcard, an executable or script file type, a general interpreter or shell) asks first, and the elevated server refuses it unless `-AllowBroad` is given and then asks Yes / No itself (default No), as it does before weakening a protection setting, a threat action or an ASR rule (off, Audit instead of Block, Allow or NoAction for a threat, a weaker or removed ASR rule: one box per request listing all of them, No applies none; a narrow exclusion, an allowed application or removing a protected folder does not ask); every change is read back from Defender before it is reported as done
 
 ## Requirements
 

@@ -1,8 +1,22 @@
-# Changelog
+﻿# Changelog
 
 All notable changes to this project will be documented in this file.
 
 ## [0.6] - 2026-11-11
+
+### Amended 2026-12-23 (v0.6.6, external review of v0.6.5)
+
+- **Integer values no longer skip the confirmation.** `Get-CDRiskyChange` reads the value the way Defender will (a number or numeric string is True when it is not zero; 1, 5, `[long]1`, `'1'` and `'True'` ask, 0 and `$false` do not) and fails closed when the value cannot be read.
+- **Weakening a protection setting, a threat action or an ASR rule asks, once per request, before the first write.** (Not asked, by design: an exclusion that is not broad, an allowed application, removing a protected folder.) New internal `Confirm-CDLowering` shows one box listing each change (setting or rule name and GUID, old -> new); No or timeout leaves the whole request unchanged. Now covered: threat default action Allow / NoAction (`Set-CDThreatAction`), ASR rules set weaker or removed (`Set-CDASRRule`, including AddAll and RemoveAll), and Controlled Folder Access / Network Protection / PUA set to Audit (not only off). The current value is read first, so a change that does not lower anything (already off, Disabled to Audit, setting a value it already has) and every raising change stay silent. The elevated dialog is larger so a list fits.
+- **No second request on a busy pipe.** The form is disabled before the settling loop, `Invoke-CDRequest` sets a busy flag (a second call is refused with "Another request ... is still running"), and the Smart App Control auto-off timer retries two seconds later when it finds the flag set.
+- **The broad-exclusion box shows the resolved path** (`..` and `.` resolved, shortened in the middle when long; "as sent" is added when it differs), and "broad" is judged on both the path as sent and as resolved (`Resolve-CDPromptPath`).
+- `Set-CDSetting` reads back with the same retrying check as the other setters (`Confirm-CDChange`, 4 tries); its Tamper Protection wording is unchanged but now starts "Not confirmed:" and is not audited as a fault.
+- A refusal that arrives twice in the error dump is shown once in the status bar and its hover list: a wrapper of the form `Exception calling "Invoke" with "0" argument(s): "<inner>"` is dropped when `<inner>` is another message in the list (a wrapper whose inner text appears nowhere else is kept). Tested with the exact live dump text.
+- **One box per request, for a whole selection.** `Set-CDASRRule -GUID` and `Set-CDThreatAction -Level` now take arrays; the ASR Rules and Threat Actions tabs send the whole selection as ONE request (before: one request and one box per row), so one box lists every lowering change, and if the answer is No, nothing is changed. RequestPolicy.psd1 is unchanged (it allows functions, not parameter shapes; still Enforce). Settings sends one setting per request; Controlled Folders add/remove loops are unchanged (they ask nothing).
+- The ASR Rules and Threat Actions tabs show the reason after a refusal ("NOT applied, none of the N selected rule(s) was changed: ...") instead of only "0 set to Audit, 1 error(s)".
+- `Start-ConfigureDefenderGUI` no longer lets "Write-MyCatchAudit is not recognized" hide a launch error: the audit helper is only called when it resolves, and the original error is rethrown.
+- `Trace-SmartAppControl.ps1` builds the `runas` command line with proper quoting (white space, embedded quotes, a trailing backslash). The `runas /trustlevel` call itself is unchanged: the reported error 87 on some Windows 11 22H2 builds without `/machine:amd64` is unverified.
+- Declined: reusing one worker runspace (a stale runspace after the session is replaced outweighs the small saving).
 
 ### Amended 2026-12-22 (dialog foreground, copy, console output)
 

@@ -865,29 +865,32 @@ Describe 'Set-CDSetting' {
 	}
 
 	It 'names Tamper Protection as the cause when it is on and the value does not change, and does not audit it as a fault' {
+		Mock -ModuleName ConfigureDefender Confirm-CDChange { & (Get-Module ConfigureDefender) { param($D, $C) Invoke-CDReadBack -Description $D -Check $C -Attempts 1 -DelayMilliseconds 0 } $Description $Check }
 		Mock -ModuleName ConfigureDefender Set-MpPreference {}
 		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ DisableArchiveScanning = $false } }
 		Mock -ModuleName ConfigureDefender Get-MpComputerStatus { [PSCustomObject]@{ IsTamperProtected = $true } }
 		Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
-		{ Set-CDSetting -Name 'DisableArchiveScanning' -Value $true } | Should -Throw -ExpectedMessage 'Tamper Protection is on and is blocking this change*still*try again.'
+		{ Set-CDSetting -Name 'DisableArchiveScanning' -Value $true } | Should -Throw -ExpectedMessage '*Tamper Protection is on and is blocking this change*try again.'
 		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 0 -Exactly
 		Should -Invoke -ModuleName ConfigureDefender Write-MyCatchAudit -Times 0 -Exactly
 	}
 
 	It 'keeps the generic wording and audits it when Tamper Protection is off and the value does not change' {
+		Mock -ModuleName ConfigureDefender Confirm-CDChange { & (Get-Module ConfigureDefender) { param($D, $C) Invoke-CDReadBack -Description $D -Check $C -Attempts 1 -DelayMilliseconds 0 } $Description $Check }
 		Mock -ModuleName ConfigureDefender Set-MpPreference {}
 		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ DisableArchiveScanning = $false } }
 		Mock -ModuleName ConfigureDefender Get-MpComputerStatus { [PSCustomObject]@{ IsTamperProtected = $false } }
 		Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
-		{ Set-CDSetting -Name 'DisableArchiveScanning' -Value $true } | Should -Throw -ExpectedMessage '*still*policy is probably blocking*'
-		Should -Invoke -ModuleName ConfigureDefender Write-MyCatchAudit -Times 1 -Exactly
+		{ Set-CDSetting -Name 'DisableArchiveScanning' -Value $true } | Should -Throw -ExpectedMessage 'Not confirmed*Group Policy is probably blocking*'
+		Should -Invoke -ModuleName ConfigureDefender Write-MyCatchAudit -Times 0 -Exactly
 	}
 
 	It 'fails loudly for the request text $true when the value does not change' {
+		Mock -ModuleName ConfigureDefender Confirm-CDChange { & (Get-Module ConfigureDefender) { param($D, $C) Invoke-CDReadBack -Description $D -Check $C -Attempts 1 -DelayMilliseconds 0 } $Description $Check }
 		Mock -ModuleName ConfigureDefender Set-MpPreference {}
 		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ DisableArchiveScanning = $false } }
 		Mock -ModuleName ConfigureDefender Get-MpComputerStatus { [PSCustomObject]@{ IsTamperProtected = $false } }
-		{ Set-CDSetting -Name 'DisableArchiveScanning' -Value '$true' } | Should -Throw -ExpectedMessage '*still*'
+		{ Set-CDSetting -Name 'DisableArchiveScanning' -Value '$true' } | Should -Throw -ExpectedMessage 'Not confirmed*'
 	}
 
 	It 'succeeds and audits when the boolean change sticks' {
@@ -898,10 +901,11 @@ Describe 'Set-CDSetting' {
 	}
 
 	It 'fails loudly when an integer setting does not change' {
+		Mock -ModuleName ConfigureDefender Confirm-CDChange { & (Get-Module ConfigureDefender) { param($D, $C) Invoke-CDReadBack -Description $D -Check $C -Attempts 1 -DelayMilliseconds 0 } $Description $Check }
 		Mock -ModuleName ConfigureDefender Set-MpPreference {}
 		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ CloudExtendedTimeout = 10 } }
 		Mock -ModuleName ConfigureDefender Get-MpComputerStatus { [PSCustomObject]@{ IsTamperProtected = $false } }
-		{ Set-CDSetting -Name 'CloudExtendedTimeout' -Value 20 } | Should -Throw -ExpectedMessage '*still*'
+		{ Set-CDSetting -Name 'CloudExtendedTimeout' -Value 20 } | Should -Throw -ExpectedMessage 'Not confirmed*'
 	}
 
 	It 'accepts an integer that matches an enum value read back' {
@@ -1804,7 +1808,7 @@ Describe 'GUI: ASR tab, Allowed Applications list and filters' {
 
 	It 'the ASR action handler skips the placeholder row and sends the GUID as data in a function-call request' {
 		$Script:AsrText | Should -Match "Where-Object \{ \`$_\.Tag -ne '\`$placeholder' \}"
-		$Script:AsrText | Should -Match "Invoke-CDRequest -SRP \`$SRP -Function 'Set-CDASRRule' -Parameters @\{ GUID = \[string\]\`$GUID; Action = \[string\]\`$Action \}"
+		$Script:AsrText | Should -Match "Invoke-CDRequest -SRP \`$SRP -Function 'Set-CDASRRule' -Parameters @\{ GUID = \[string\[\]\]\`$Guids; Action = \[string\]\`$Action \}"
 	}
 
 	It 'the Allowed Applications view reads a cached existence map instead of testing paths on every filter keystroke' {
@@ -2428,8 +2432,9 @@ Describe '0.6: Set-CDSetting accepts only the settings the GUI offers and never 
 	}
 
 	It 'reports a read-back value that cannot be compared as unconfirmed (it used to be assumed to match)' {
+		Mock -ModuleName ConfigureDefender Confirm-CDChange { & (Get-Module ConfigureDefender) { param($D, $C) Invoke-CDReadBack -Description $D -Check $C -Attempts 1 -DelayMilliseconds 0 } $Description $Check }
 		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ PUAProtection = 'not-a-number' } }
-		{ Set-CDSetting -Name 'PUAProtection' -Value 2 } | Should -Throw -ExpectedMessage '*could not be confirmed*'
+		{ Set-CDSetting -Name 'PUAProtection' -Value 2 } | Should -Throw -ExpectedMessage 'Not confirmed*'
 		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 0 -Exactly
 	}
 }
@@ -3552,6 +3557,377 @@ Describe 'Second external review: documents, task settings, GUI order and module
 	It 'the IP kind maps to the IpAddress test kind in the GUI request and prompt' {
 		$T = Get-Content -LiteralPath (Join-Path $Script:GuiDir 'GUI-Helpers.ps1') -Raw
 		$T | Should -Match "'IP' \{ 'IpAddress' \}|-eq 'IP'\) \{ 'IpAddress' \}"
+	}
+}
+
+# ============================================================
+Describe '0.6.6: Get-CDRiskyChange reads the value the way Defender will' {
+	BeforeAll { $Script:Mod = Get-Module ConfigureDefender }
+
+	It 'asks for a Disable* switch given <Label>' -ForEach @(
+		@{ Label = '1'; V = 1 }, @{ Label = '5'; V = 5 }, @{ Label = '[long]1'; V = [long]1 }, @{ Label = "'1'"; V = '1' },
+		@{ Label = "'True'"; V = 'True' }, @{ Label = "'`$true'"; V = '$true' }, @{ Label = '$true'; V = $true }
+	) {
+		(& $Script:Mod { param($v) Get-CDRiskyChange -Name 'DisableRealtimeMonitoring' -Value $v } $V) | Should -Not -BeNullOrEmpty
+	}
+
+	It 'does not ask for a Disable* switch given <Label>' -ForEach @(
+		@{ Label = '0'; V = 0 }, @{ Label = '$false'; V = $false }, @{ Label = "'False'"; V = 'False' }, @{ Label = "'0'"; V = '0' }
+	) {
+		(& $Script:Mod { param($v) Get-CDRiskyChange -Name 'DisableRealtimeMonitoring' -Value $v } $V) | Should -BeNullOrEmpty
+	}
+
+	It 'asks when the value cannot be read at all (fails closed)' {
+		Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
+		(& $Script:Mod { Get-CDRiskyChange -Name 'DisableRealtimeMonitoring' -Value 'banana' }) | Should -Not -BeNullOrEmpty
+	}
+
+	It 'does not ask when the switch is already off (Current given)' {
+		(& $Script:Mod { Get-CDRiskyChange -Name 'DisableRealtimeMonitoring' -Value $true -Current $true }) | Should -BeNullOrEmpty
+		(& $Script:Mod { Get-CDRiskyChange -Name 'DisableRealtimeMonitoring' -Value $true -Current $false }) | Should -Not -BeNullOrEmpty
+	}
+
+	It 'ranks Controlled Folder Access: Disabled < Audit < Enabled' {
+		(& $Script:Mod { Get-CDRiskyChange -Name 'EnableControlledFolderAccess' -Value 2 -Current 1 }) | Should -Not -BeNullOrEmpty
+		(& $Script:Mod { Get-CDRiskyChange -Name 'EnableControlledFolderAccess' -Value 0 -Current 1 }) | Should -Not -BeNullOrEmpty
+		(& $Script:Mod { Get-CDRiskyChange -Name 'EnableControlledFolderAccess' -Value 2 -Current 0 }) | Should -BeNullOrEmpty
+		(& $Script:Mod { Get-CDRiskyChange -Name 'EnableControlledFolderAccess' -Value 1 -Current 0 }) | Should -BeNullOrEmpty
+		(& $Script:Mod { Get-CDRiskyChange -Name 'EnableControlledFolderAccess' -Value 2 }) | Should -Not -BeNullOrEmpty
+	}
+
+	It 'asks for Network Protection and PUA set to Audit or off, never for raising them' {
+		(& $Script:Mod { Get-CDRiskyChange -Name 'EnableNetworkProtection' -Value 2 -Current 1 }) | Should -Not -BeNullOrEmpty
+		(& $Script:Mod { Get-CDRiskyChange -Name 'EnableNetworkProtection' -Value 1 -Current 2 }) | Should -BeNullOrEmpty
+		(& $Script:Mod { Get-CDRiskyChange -Name 'PUAProtection' -Value 2 -Current 1 }) | Should -Not -BeNullOrEmpty
+		(& $Script:Mod { Get-CDRiskyChange -Name 'PUAProtection' -Value 1 -Current 0 }) | Should -BeNullOrEmpty
+	}
+}
+
+# ============================================================
+Describe '0.6.6: Confirm-CDLowering asks once for a whole request' {
+	BeforeAll { $Script:Mod = Get-Module ConfigureDefender }
+
+	It 'asks nothing for an empty list' {
+		(& $Script:Mod { Confirm-CDLowering -Lines @() }) | Should -BeTrue
+		Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 0 -Exactly
+	}
+
+	It 'puts every lowering change in ONE box and returns the answer' {
+		Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $false } -ParameterFilter { $Message -match 'rule-one' -and $Message -match 'rule-two' -and $Message -match 'If you choose No, nothing is changed' }
+		(& $Script:Mod { Confirm-CDLowering -Lines @('rule-one: Blocked -> Disabled', 'rule-two: Audit -> removed') }) | Should -BeFalse
+		Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 1 -Exactly
+	}
+
+	It 'says how many more there are when the list is long' {
+		Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $true } -ParameterFilter { $Message -match '\.\.\.and 8 more' }
+		(& $Script:Mod { Confirm-CDLowering -Lines (1..20 | ForEach-Object { "item $_" }) }) | Should -BeTrue
+		Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 1 -Exactly -ParameterFilter { $Message -match '\.\.\.and 8 more' }
+	}
+}
+
+# ============================================================
+Describe '0.6.6: every change that LOWERS protection asks, once, before the first write' {
+	BeforeEach {
+		Mock -ModuleName ConfigureDefender Write-CDAuditEvent {}
+		Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
+		Mock -ModuleName ConfigureDefender Set-MpPreference {}
+		Mock -ModuleName ConfigureDefender Add-MpPreference {}
+		Mock -ModuleName ConfigureDefender Remove-MpPreference {}
+	}
+
+	Context 'Set-CDSetting' {
+		It 'asks for an integer 1 on a Disable* switch, and not for 0' {
+			Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ DisableRealtimeMonitoring = $false } }
+			Set-CDSetting -Name 'DisableRealtimeMonitoring' -Value 1
+			Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 1 -Exactly
+			Set-CDSetting -Name 'DisableRealtimeMonitoring' -Value 0
+			Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 1 -Exactly
+		}
+
+		It 'does not apply anything when the answer is No' {
+			Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ DisableRealtimeMonitoring = $false } }
+			Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $false }
+			{ Set-CDSetting -Name 'DisableRealtimeMonitoring' -Value $true } | Should -Throw -ExpectedMessage 'Not set:*'
+			Should -Invoke -ModuleName ConfigureDefender Set-MpPreference -Times 0 -Exactly
+			Should -Invoke -ModuleName ConfigureDefender Write-MyCatchAudit -Times 0 -Exactly
+		}
+
+		It 'does not ask when it is already off' {
+			Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ DisableRealtimeMonitoring = $true } }
+			Set-CDSetting -Name 'DisableRealtimeMonitoring' -Value $true
+			Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 0 -Exactly
+		}
+
+		It 'reads the result back with the same retrying check as the other setters' {
+			$Path = Join-Path $Script:ModulePath 'FunctionsWindows\Set-CDSetting.ps1'
+			(Get-Content -LiteralPath $Path -Raw) | Should -Match 'Confirm-CDChange'
+		}
+	}
+
+	Context 'Set-CDThreatAction' {
+		It 'asks for <Action> and refuses it on No without writing' -ForEach @(@{ Action = 'Allow' }, @{ Action = 'NoAction' }) {
+			Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ LowThreatDefaultAction = 2 } }
+			Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $false }
+			{ Set-CDThreatAction -Level Low -Action $Action } | Should -Throw -ExpectedMessage 'Not set:*'
+			Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 1 -Exactly
+			Should -Invoke -ModuleName ConfigureDefender Set-MpPreference -Times 0 -Exactly
+		}
+
+		It 'does not ask for <Action>' -ForEach @(@{ Action = 'Quarantine' }, @{ Action = 'Remove' }, @{ Action = 'Block' }) {
+			Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ LowThreatDefaultAction = 6 } }
+			Set-CDThreatAction -Level Severe -Action $Action
+			Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 0 -Exactly
+		}
+	}
+
+	Context 'Set-CDASRRule' {
+		BeforeEach {
+			$Script:G1 = '01443614-cd74-433a-b99e-2ecdc07bfc25'
+			$Script:G2 = '26190899-1602-49e8-8b27-eb1d0a1ce869'
+			Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ AttackSurfaceReductionRules_Ids = @('01443614-cd74-433a-b99e-2ecdc07bfc25', '26190899-1602-49e8-8b27-eb1d0a1ce869'); AttackSurfaceReductionRules_Actions = @(1, 2) } }
+		}
+
+		It 'asks when a rule goes from Blocked to Disabled or Audit, and names the rule' {
+			Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $true } -ParameterFilter { $Message -match '01443614-cd74-433a-b99e-2ecdc07bfc25' -and $Message -match 'Blocked -> Audit' }
+			Set-CDASRRule -GUID $Script:G1 -Action Audit
+			Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 1 -Exactly
+			Set-CDASRRule -GUID $Script:G1 -Action Disabled
+			Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 2 -Exactly
+		}
+
+		It 'does not ask when a rule is raised or kept' {
+			Set-CDASRRule -GUID $Script:G2 -Action Blocked
+			Set-CDASRRule -GUID $Script:G1 -Action Blocked
+			Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 0 -Exactly
+		}
+
+		It 'asks when a configured rule is removed, and not when an unconfigured one is' {
+			Set-CDASRRule -RemoveGUID '3b576869-a4ec-4529-8536-b80a7769e899'
+			Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 0 -Exactly
+			Set-CDASRRule -RemoveGUID $Script:G1
+			Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 1 -Exactly
+		}
+
+		It 'RemoveAll asks ONCE for all configured rules and changes nothing on No' {
+			Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $false }
+			{ Set-CDASRRule -RemoveAll } | Should -Throw -ExpectedMessage 'Not changed:*'
+			Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 1 -Exactly
+			Should -Invoke -ModuleName ConfigureDefender Remove-MpPreference -Times 0 -Exactly
+		}
+
+		It 'AddAll to Audit asks once and writes nothing on No (no partial apply)' {
+			Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $false }
+			{ Set-CDASRRule -AddAll -Action Audit } | Should -Throw -ExpectedMessage 'Not changed:*'
+			Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 1 -Exactly
+			Should -Invoke -ModuleName ConfigureDefender Add-MpPreference -Times 0 -Exactly
+		}
+	}
+
+	Context 'one request for a whole selection'	{
+		It 'Set-CDASRRule takes several GUIDs and asks ONCE, naming each lowering rule' {
+			Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ AttackSurfaceReductionRules_Ids = @('01443614-cd74-433a-b99e-2ecdc07bfc25', '26190899-1602-49e8-8b27-eb1d0a1ce869'); AttackSurfaceReductionRules_Actions = @(1, 1) } }
+			Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $true } -ParameterFilter { $Message -match '01443614' -and $Message -match '26190899' }
+			Set-CDASRRule -GUID @('01443614-cd74-433a-b99e-2ecdc07bfc25', '26190899-1602-49e8-8b27-eb1d0a1ce869') -Action Audit
+			Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 1 -Exactly
+			Should -Invoke -ModuleName ConfigureDefender Add-MpPreference -Times 1 -Exactly -ParameterFilter { @($AttackSurfaceReductionRules_Ids).Count -eq 2 -and @($AttackSurfaceReductionRules_Actions).Count -eq 2 }
+		}
+
+		It 'Set-CDASRRule changes none of several rules on No' {
+			Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ AttackSurfaceReductionRules_Ids = @('01443614-cd74-433a-b99e-2ecdc07bfc25'); AttackSurfaceReductionRules_Actions = @(1) } }
+			Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $false }
+			{ Set-CDASRRule -GUID @('01443614-cd74-433a-b99e-2ecdc07bfc25', '26190899-1602-49e8-8b27-eb1d0a1ce869') -Action Disabled } | Should -Throw -ExpectedMessage 'Not changed:*'
+			Should -Invoke -ModuleName ConfigureDefender Add-MpPreference -Times 0 -Exactly
+		}
+
+		It 'Set-CDASRRule still refuses a value that is not a GUID inside the array' {
+			{ Set-CDASRRule -GUID @('01443614-cd74-433a-b99e-2ecdc07bfc25', 'nope') -Action Audit } | Should -Throw
+		}
+
+		It 'Set-CDThreatAction takes several levels, asks ONCE and writes nothing on No' {
+			Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ LowThreatDefaultAction = 2; HighThreatDefaultAction = 2 } }
+			Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $false } -ParameterFilter { $Message -match 'Low-severity' -and $Message -match 'High-severity' }
+			{ Set-CDThreatAction -Level @('Low', 'High') -Action Allow } | Should -Throw -ExpectedMessage 'Not set:*'
+			Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 1 -Exactly
+			Should -Invoke -ModuleName ConfigureDefender Set-MpPreference -Times 0 -Exactly
+		}
+
+		It 'Set-CDThreatAction writes all levels in one Set-MpPreference call after Yes' {
+			Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ LowThreatDefaultAction = 6; HighThreatDefaultAction = 6 } }
+			Set-CDThreatAction -Level @('Low', 'High') -Action Quarantine
+			Should -Invoke -ModuleName ConfigureDefender Set-MpPreference -Times 1 -Exactly -ParameterFilter { $LowThreatDefaultAction -and $HighThreatDefaultAction }
+		}
+
+		It 'the ASR and Threat Actions tabs send the whole selection in ONE request and show the reason' {
+			foreach ($N in 'GUI-Tab-ASR.ps1', 'GUI-Tab-ThreatEvents.ps1')
+			{
+				$T = Get-Content -LiteralPath (Join-Path $Script:ModulePath "Scripts\$N") -Raw
+				$T | Should -Match 'NOT applied, none|NOT applied, no threat'
+				$T | Should -Match '\[string\[\]\]\$(Guids|Levels)'
+			}
+		}
+	}
+
+	Context 'Controlled Folder Access and Network Protection' {
+		It 'ask for Audit and Disable when they lower it, never for Enable' {
+			Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ EnableControlledFolderAccess = 1; EnableNetworkProtection = 1 } }
+			Set-CDControlledFolderAccess -Audit
+			Set-CDNetworkProtection -Audit
+			Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 2 -Exactly
+			Set-CDControlledFolderAccess -Enable
+			Set-CDNetworkProtection -Enable
+			Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 2 -Exactly
+		}
+
+		It 'do not write when the answer is No' {
+			Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ EnableControlledFolderAccess = 1; EnableNetworkProtection = 1 } }
+			Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $false }
+			{ Set-CDControlledFolderAccess -Disable } | Should -Throw -ExpectedMessage 'Not set:*'
+			{ Set-CDNetworkProtection -Audit } | Should -Throw -ExpectedMessage 'Not set:*'
+			Should -Invoke -ModuleName ConfigureDefender Set-MpPreference -Times 0 -Exactly
+		}
+	}
+}
+
+# ============================================================
+Describe '0.6.6: the confirmation shows the resolved path' {
+	BeforeAll { $Script:Mod = Get-Module ConfigureDefender }
+
+	It 'resolves .. and . segments' {
+		(& $Script:Mod { Resolve-CDPromptPath -Path 'C:\Users\Public\a\..\b\.\c' }) | Should -BeExactly 'C:\Users\Public\b\c'
+		(& $Script:Mod { Resolve-CDPromptPath -Path 'C:\a\..\..\..\b' }) | Should -BeExactly 'C:\b'
+	}
+
+	It 'shortens a long path in the middle and keeps the ends' {
+		$Long = 'C:\' + (('x' * 50 + '\') * 6) + 'end.exe'
+		$Out = & $Script:Mod { param($p) Resolve-CDPromptPath -Path $p -MaxLength 60 } $Long
+		$Out.Length | Should -BeLessOrEqual 60
+		$Out | Should -Match '^C:\\x+\.\.\.x+\\end\.exe$'
+	}
+
+	It '-ShortenOnly leaves the dots as sent' {
+		(& $Script:Mod { Resolve-CDPromptPath -Path 'C:\a\..\b' -ShortenOnly }) | Should -BeExactly 'C:\a\..\b'
+	}
+
+	It 'a path that is broad once resolved is judged broad' {
+		Mock -ModuleName ConfigureDefender Add-MpPreference {}
+		Mock -ModuleName ConfigureDefender Write-CDAuditEvent {}
+		{ Set-CDExclusionPath -Path 'C:\Users\Public\..\..\..' -Add } | Should -Throw -ExpectedMessage 'Not added:*'
+	}
+}
+
+# ============================================================
+Describe '0.6.6: only one request on the pipe at a time' {
+	BeforeAll {
+		$Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Script:ModulePath 'Scripts\GUI-Helpers.ps1'), [ref]$null, [ref]$null)
+		foreach ($Name in 'Test-CDRequestBusy', 'Invoke-CDRequest')
+		{
+			$Fn = $Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $Name }, $true)
+			. ([scriptblock]::Create($Fn.Extent.Text))
+		}
+	}
+	AfterEach { $script:CDRequestBusy = $false }
+
+	It 'refuses a second request while one is running, before touching the pipe' {
+		Mock Send-Request {} -ModuleName ConfigureDefender
+		$script:CDRequestBusy = $true
+		Test-CDRequestBusy | Should -BeTrue
+		{ Invoke-CDRequest -SRP @{ DataObject = [PSCustomObject]@{} } -Function 'Get-CDSetting' } | Should -Throw -ExpectedMessage 'Another request*'
+	}
+
+	It 'reports not busy by default' {
+		$script:CDRequestBusy = $false
+		Test-CDRequestBusy | Should -BeFalse
+	}
+
+	It 'disables the form and sets the flag before the settling loop, and clears both in finally' {
+		$T = Get-Content -LiteralPath (Join-Path $Script:ModulePath 'Scripts\GUI-Helpers.ps1') -Raw
+		$T.IndexOf('$Form.Enabled = $false') | Should -BeGreaterThan 0
+		$T.IndexOf('$Form.Enabled = $false') | Should -BeLessThan $T.IndexOf('$Settle = 0')
+		$T.IndexOf('$script:CDRequestBusy = $true') | Should -BeLessThan $T.IndexOf('$Settle = 0')
+		$T | Should -Match '(?s)finally\s*\{\s*\$Form\.Enabled = \$WasEnabled\s*\$script:CDRequestBusy = \$false'
+	}
+
+	It 'the Smart App Control auto-off timer retries later instead of sending while busy' {
+		$T = Get-Content -LiteralPath (Join-Path $Script:ModulePath 'Scripts\GUI-Tab-ThreatEvents.ps1') -Raw
+		$T | Should -Match 'if \(Test-CDRequestBusy\) \{ \$script:LogAllowsTimer\.Stop\(\)'
+	}
+}
+
+# ============================================================
+Describe '0.6.6: a refusal is shown once, and a launch error reaches the user' {
+	BeforeAll {
+		$Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Script:ModulePath 'Scripts\GUI-Helpers.ps1'), [ref]$null, [ref]$null)
+		$Fn = $Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-CDStatusSummary' }, $true)
+		. ([scriptblock]::Create($Fn.Extent.Text))
+		$Fd = $Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-CDStatusDetail' }, $true)
+		. ([scriptblock]::Create($Fd.Extent.Text))
+	}
+
+	It 'does not repeat a refusal that arrives twice' {
+		$Msg = 'Not added: the path is too broad.'
+		$Dump = "$Msg`r`n     Message           : $Msg`r`n     Command Path      : x`r`n`r`n_______________________`r`n`r`nError No2`r`n     Message           : $Msg`r`n     Command Path      : y"
+		$S = Get-CDStatusSummary $Dump
+		([regex]::Matches($S, [regex]::Escape($Msg))).Count | Should -Be 1
+		$D = Get-CDStatusDetail $Dump
+		([regex]::Matches($D, [regex]::Escape($Msg))).Count | Should -Be 2   # the headline plus one numbered line
+	}
+
+	It 'shows the exclusion refusal once, in the live dump shape (wrapped copy dropped)' {
+		$Inner = "Not added: the broad process exclusion 'C:\Users\Public\x\..\cd-live-check-*.exe' was not confirmed in the elevated session (declined or timed out)."
+		$Dump = "Error No1`r`n     Line No.          : 91`r`n     Message           : Not added: the broad process exclusion 'C:\Users\Public\x\..\cd-live-check-*.exe' was not confirmed in the`r`n                         elevated session (declined or timed out).`r`n     Command Path      : C:\Modules\ConfigureDefender\0.6\Set-CDExclusionProcess.ps1`r`n     Exception Type    : System.Management.Automation.RuntimeException`r`n`r`n_______________________`r`n`r`nError No2`r`n     Message           : Exception calling `"Invoke`" with `"0`" argument(s): `"Not added: the broad process exclusion 'C:\Users\Public\x\..\cd-live-check-*.exe'`r`n                         was not confirmed in the elevated session (declined or timed out).`"`r`n     Command Path      : C:\Modules\NamedPipe\0.22\Invoke.ps1"
+		$D = Get-CDStatusDetail ("Error:`r`n" + $Dump)
+		([regex]::Matches($D, 'declined or timed out')).Count | Should -Be 1
+		$D | Should -Not -Match 'Exception calling'
+		(Get-CDStatusSummary ("Error:`r`n" + $Dump)) | Should -Not -Match 'Exception calling'
+	}
+
+	It 'shows the threat-action refusal once, in the live dump shape' {
+		$Dump = "Error No1`r`n     Message           : Not set: the Low-severity threat action was not changed to Allow because the confirmation in the elevated session was declined or timed out.`r`n     Command Path      : x`r`n`r`n_______________________`r`n`r`nError No2`r`n     Message           : Exception calling `"Invoke`" with `"0`" argument(s): `"Not set: the Low-severity threat action was not changed to Allow because the confirmation in the elevated session was declined or timed out.`"`r`n     Command Path      : y"
+		$D = Get-CDStatusDetail ("0 set, 1 error(s):`r`n" + $Dump)
+		([regex]::Matches($D, 'declined or timed out')).Count | Should -Be 1
+	}
+
+	It 'keeps a wrapper whose inner text appears nowhere else (nothing is lost)' {
+		$Dump = "Error No1`r`n     Message           : Something else failed.`r`n     Command Path      : x`r`n`r`n_______________________`r`n`r`nError No2`r`n     Message           : Exception calling `"Invoke`" with `"0`" argument(s): `"Unique inner cause.`"`r`n     Command Path      : y"
+		$D = Get-CDStatusDetail ("Error:`r`n" + $Dump)
+		$D | Should -Match 'Unique inner cause'
+		$D | Should -Match 'Something else failed'
+	}
+
+	It 'Start-ConfigureDefenderGUI rethrows the real launch error even when the audit helper cannot be called' {
+		$T = Get-Content -LiteralPath (Join-Path $Script:ModulePath 'FunctionsWindows\Start-ConfigureDefenderGUI.ps1') -Raw
+		$T | Should -Match '\$LaunchError = \$_'
+		$T | Should -Match 'if \(Get-Command -Name Write-MyCatchAudit[^\r\n]*\$LaunchError \}'
+		$T | Should -Match 'throw \$LaunchError'
+	}
+}
+
+# ============================================================
+Describe '0.6.6: Trace-SmartAppControl quotes the path and arguments correctly' {
+	BeforeAll {
+		$Ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Script:ModulePath 'Scripts\Trace-SmartAppControl.ps1'), [ref]$null, [ref]$null)
+		foreach ($Name in 'ConvertTo-CiArgument', 'ConvertTo-CiCommandLine')
+		{
+			$Fn = $Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $Name }, $true)
+			. ([scriptblock]::Create($Fn.Extent.Text))
+		}
+	}
+
+	It 'always quotes the path and leaves plain arguments alone' {
+		ConvertTo-CiCommandLine -Path 'C:\Users\Public\cd-live-check.exe' -ArgumentList @('-a', 'b') | Should -BeExactly '"C:\Users\Public\cd-live-check.exe" -a b'
+	}
+
+	It 'quotes an argument with white space, an empty argument and an embedded quote' {
+		ConvertTo-CiCommandLine -Path 'C:\a b\x.exe' -ArgumentList @('one two', '', 'say "hi"') | Should -BeExactly '"C:\a b\x.exe" "one two" "" "say \"hi\""'
+	}
+
+	It 'doubles a trailing backslash so it cannot swallow the closing quote' {
+		ConvertTo-CiCommandLine -Path 'C:\x.exe' -ArgumentList @('C:\some dir\') | Should -BeExactly '"C:\x.exe" "C:\some dir\\"'
+	}
+
+	It 'does not change how runas is called (still /trustlevel:0x20000, one command-line argument)' {
+		$T = Get-Content -LiteralPath (Join-Path $Script:ModulePath 'Scripts\Trace-SmartAppControl.ps1') -Raw
+		$T | Should -Match 'runas\.exe.*/trustlevel:0x20000 \$CmdLine'
 	}
 }
 

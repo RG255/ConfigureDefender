@@ -50,54 +50,42 @@ Function Set-CDSetting
 		# Defender settings are booleans or whole numbers; refuse anything else before it reaches Set-MpPreference.
 		if ($Value -isnot [bool] -and $Value -isnot [int] -and $Value -isnot [long] -and $Value -isnot [uint32] -and $Value -isnot [byte])
 		{ throw "Not set: the value for $Name must be True, False or a whole number." }
-		# Turning protection OFF is confirmed here, in the elevated process (default No; declined or timed out = refused).
-		$Risk = Get-CDRiskyChange -Name $Name -Value $Value
-		if ($Risk -and -not (Confirm-CDElevatedAction -Title 'ConfigureDefender - turn protection off' -Message ("Turn off {0} in Microsoft Defender?`r`n`r`nSetting: {1} = {2}`r`n`r`nChoose No unless you asked for this just now." -f $Risk, $Name, $Value)))
-		{ $KnownCause = $true; throw "Not set: $Risk was not switched off because the confirmation in the elevated session was declined or timed out." }
+		# A change that LOWERS protection is confirmed here, in the elevated process, before anything is written (default No; declined or
+		# timed out = refused). The value Defender holds now is read first so a change that does not lower anything (already off) does not ask.
+		$HaveCurrent = $false; $Current = $null
+		try
+		{
+			$Before = Get-MpPreference -ErrorAction Stop
+			if ($Before.PSObject.Properties[$Name]) { $Current = $Before.$Name; $HaveCurrent = $true }
+		}
+		catch { Write-MyCatchAudit -Source 'Set-CDSetting: reading the current value before a change' -ErrorRecord $_ }
+		$Risk = if ($HaveCurrent) { Get-CDRiskyChange -Name $Name -Value $Value -Current $Current } else { Get-CDRiskyChange -Name $Name -Value $Value }
+		if ($Risk -and -not (Confirm-CDLowering -Lines @(('{0}: {1}  {2} -> {3}' -f $Risk, $Name, $(if ($HaveCurrent) { $Current } else { '(unknown)' }), $Value)) -Title 'ConfigureDefender - turn protection off'))
+		{ $KnownCause = $true; throw "Not set: $Risk was not changed because the confirmation in the elevated session was declined or timed out." }
 		$Params = @{ $Name = $Value }
 		# -ErrorAction Stop: Set-MpPreference failures can be non-terminating, which the catch would never
 		# see, and the audit entry below would then report a change that never happened.
 		Set-MpPreference @Params -ErrorAction Stop
 
-		# Read it back. With Tamper Protection on (or a policy in force) Set-MpPreference returns with NO error and
-		# changes nothing - a direct elevated Set-MpPreference does exactly that - so a call that did not throw proves
-		# nothing. If the value did not stick, say so instead of reporting success. A property that is absent from the
-		# preference object cannot be checked and stays quiet; a value that is present but cannot be COMPARED is reported
-		# as unconfirmed, never assumed to match.
-		$Pref = Get-MpPreference -ErrorAction Stop
-		if ($Pref.PSObject.Properties[$Name])
-		{
-			$After        = $Pref.$Name
-			$Same         = $false
-			$CompareError = $null
+		# Read it back (up to four tries). With Tamper Protection on (or a policy in force) Set-MpPreference returns with NO error and
+		# changes nothing, so a call that did not throw proves nothing. A property absent from the preference object cannot be
+		# checked and passes; a value present but not comparable fails the check (never assumed to match).
+		$Want = $Value; $PropName = $Name
+		Confirm-CDChange -Description ("{0} = {1}" -f $Name, $Value) -Check {
+			$Pref = Get-MpPreference -ErrorAction Stop
+			if (-not $Pref.PSObject.Properties[$PropName]) { return $true }
+			$After = $Pref.$PropName
 			try
 			{
-				if ($Value -is [bool])      { $Same = ([bool]$After -eq $Value) }
-				elseif ($Value -is [ValueType]) { $Same = ([int64]$After -eq [int64]$Value) }   # integers and enums
-				else                        { $Same = ([string]$After -eq [string]$Value) }
+				if ($Want -is [bool]) { return ([bool]$After -eq $Want) }
+				return ([int64]$After -eq [int64]$Want)
 			}
-			catch { $CompareError = $_.Exception.Message }
-			if ($CompareError)
-			{ throw ("Defender accepted the command but {0} could not be confirmed: its value ('{1}') could not be compared with '{2}' ({3})." -f $Name, $After, $Value, $CompareError) }
-			if (-not $Same)
-			{
-				# One setting governing another: Tamper Protection being on is a known, expected reason, so confirm it and name it
-				# (and do not audit it as a fault); anything else keeps the generic wording.
-				$TamperOn = $false
-				try { $TamperOn = [bool](Get-MpComputerStatus -ErrorAction Stop).IsTamperProtected }
-				catch { Write-MyCatchAudit -Source 'Set-CDSetting: reading the Tamper Protection state' -ErrorRecord $_ }
-				if ($TamperOn)
-				{
-					$KnownCause = $true
-					throw ("Tamper Protection is on and is blocking this change: {0} is still '{1}' (wanted '{2}'). Turn Tamper Protection off in Windows Security > Virus & threat protection > Virus & threat protection settings, then try again." -f $Name, $After, $Value)
-				}
-				throw ("Defender accepted the command but {0} is still '{1}' (wanted '{2}'). Tamper Protection or a policy is probably blocking the change." -f $Name, $After, $Value)
-			}
+			catch { return $false }   # a value that cannot be compared is never assumed to match
 		}
 	}
 	catch
 	{
-		if (-not $KnownCause) { Write-MyCatchAudit -Source 'Set-CDSetting: writing Defender preference' -ErrorRecord $_ }
+		if (-not $KnownCause -and $_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDSetting: writing Defender preference' -ErrorRecord $_ }
 		throw
 	}
 

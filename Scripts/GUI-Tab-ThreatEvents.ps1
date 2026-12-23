@@ -24,20 +24,14 @@ $ThreatActionHandler = {
 	try
 	{
 		$SRP      = Get-CDSRP
-		$Ok       = 0
-		$ErrCount = 0
-		foreach ($Li in $Selected)
-		{
-			$Level = $Li.Tag
-			$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDThreatAction' -Parameters @{ Level = [string]$Level; Action = [string]$Action }
-			if ($SRP.DataObject.Error)
-			{ $ErrCount++; $StatusLabel.Text = "Error on $Level : $($SRP.DataObject.Error)" }
-			else
-			{ $Ok++ }
-		}
+		$Levels   = @($Selected | ForEach-Object { [string]$_.Tag })
+		# The whole selection is ONE request, so a confirmation lists every lowering change and No applies none of them.
+		$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDThreatAction' -Parameters @{ Level = [string[]]$Levels; Action = [string]$Action }
+		$Failed = $null
+		if ($SRP.DataObject.Error) { $Failed = [string]$SRP.DataObject.Error }
 		$Now = @{}; foreach ($T in @(Get-CDThreatAction)) { $Now[[string]$T.Level] = [string]$T.Action }; foreach ($Row in $LvThreat.Items) { if ($Now.ContainsKey([string]$Row.Tag)) { $Row.SubItems[1].Text = $Now[[string]$Row.Tag] } }
-		if ($ErrCount -eq 0) { $StatusLabel.Text = "$Ok threat level(s) set to $Action (read back from Defender)." }
-		else { $StatusLabel.Text = "$Ok set, $ErrCount error(s): $($SRP.DataObject.Error)" }
+		if (-not $Failed) { $StatusLabel.Text = "$($Levels.Count) threat level(s) set to $Action (read back from Defender)." }
+		else { $StatusLabel.Text = "NOT applied, no threat level was changed: $Failed" }
 	}
 	catch { $StatusLabel.Text = 'Error: ' + $_.Exception.Message }
 }
@@ -579,6 +573,8 @@ $script:LogAllowsTimer.Add_Tick({
 		try
 		{
 			if ($null -eq $script:LogAllowsTimer) { return }
+			# Another request is waiting on the pipe (the form pumps messages meanwhile): do not send a second one, look again in 2 seconds.
+			if (Test-CDRequestBusy) { $script:LogAllowsTimer.Stop(); $script:LogAllowsTimer.Interval = 2000; $script:LogAllowsTimer.Start(); return }
 			$script:LogAllowsTimer.Stop()
 			# Only claim the channel was turned OFF if it actually was. Send-Request reports a server-side failure in
 			# DataObject.Error and does NOT throw, which Invoke-SacLoggingOff takes care of.

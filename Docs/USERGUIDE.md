@@ -1,4 +1,4 @@
-# ConfigureDefender Module v0.6 - User Guide
+﻿# ConfigureDefender Module v0.6 - User Guide
 
 <!-- CONTRIBUTOR NOTE: Do NOT use em-dashes in this file. Use a regular hyphen (-) only.
      Em-dashes cause PowerShell parser errors in string literals and may be silently
@@ -608,11 +608,18 @@ Further rules: a **process** with ANY wildcard in the file name is broad (`x*.ex
 Two safeguards sit in the elevated server, so they also apply to a request that skips the GUI:
 
 - **Confirmation dialog.** The server shows a topmost Yes / No dialog (default **No**; no answer within 60 seconds counts as No; if the dialog cannot be made visible the answer is No at once) before it (a) adds a
-  broad exclusion with `-AllowBroad`, or (b) lowers protection with `Set-CDSetting`, `Set-CDControlledFolderAccess` or `Set-CDNetworkProtection`:
-  real-time protection, behavior monitoring, IOAV (downloads and attachments), script scanning, block at first seen, Tamper Protection set off,
-  and MAPS, PUA protection, Controlled Folder Access or Network Protection set to 0 (off). On No the change is not made and nothing is audited.
+  broad exclusion with `-AllowBroad`, or (b) makes a change that LOWERS protection. It asks ONCE per request, listing every lowering change (what, old -> new, rule name and GUID or path); on No (or timeout) NOTHING in the
+  request is applied (the box is shown before the first write, so there is no partial change). What counts as lowering:
+  - a Disable* switch set to True (real-time protection, behavior monitoring, IOAV, script scanning, block at first seen, Tamper Protection), given as `$true`, `1`, `5`, `'1'` or `'True'` (any non-zero number is True);
+  - MAPS, PUA protection, Controlled Folder Access or Network Protection set to Disabled or to Audit when it was stronger (Enabled to Audit asks, Disabled to Audit does not);
+  - a threat default action set to Allow or NoAction, at any severity;
+  - an ASR rule changed to a weaker action (Blocked > Warn > Audit > Disabled), or removed while it was configured, including AddAll and RemoveAll.
+  Changes that keep or raise protection never ask (turning something on, Block, Quarantine or Remove, Audit to Block, re-enabling real-time protection, setting a value it already has).
+  Three narrow changes do lower protection a little and do NOT ask in the elevated session: an exclusion that is not broad, an application allowed through Controlled Folder Access, and removing a protected folder.
   The GUI still asks its own question first, so you answer twice; the elevated dialog is the authoritative one (it also appears at an elevated
-  console). The list is in `FunctionsWindows\Get-CDRiskyChange.ps1`. Without a desktop session the answer is No.
+  console). The list is in `FunctionsWindows\Get-CDRiskyChange.ps1` (settings) and the setters themselves (threat actions, ASR rules). Without a desktop session the answer is No.
+  A broad-exclusion box shows the path with `..` resolved (and, if it differs, the path as sent), shortened in the middle when it is long.
+  The ASR Rules and Threat Actions tabs send the WHOLE selection as one request (`Set-CDASRRule -GUID` and `Set-CDThreatAction -Level` take arrays), so one box lists every lowering change and No changes none of the selected rows. If the request is refused, the status bar says "NOT applied" and gives the reason. The Settings tab changes one setting per request; the Controlled Folders list (add/remove a folder) asks nothing.
 - **Read-back.** After every change the server re-reads Defender (up to 4 times, 250 ms apart). The event log entry is written and success is
   reported only when the change is visible; otherwise the message starts "Not confirmed:" and names Tamper Protection (when it is on) or Group
   Policy. The GUI then refreshes from Defender and shows what is really set.

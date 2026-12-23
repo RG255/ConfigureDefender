@@ -78,6 +78,23 @@ function ConvertTo-CiHash ($EvRecord)
 	foreach ($d in ([xml]$EvRecord.ToXml()).Event.EventData.Data) { $Hash[$d.Name] = $d.'#text' }
 	return $Hash
 }
+# never traced: pure text helper; standalone script without Write-MyFunctionTrace.
+# Quotes one argument by the Windows command-line rules (CommandLineToArgvW): wrap when it is empty or has white space or a quote,
+# double the backslashes that sit in front of a quote (or the closing quote), and escape embedded quotes.
+function ConvertTo-CiArgument ([string]$Text, [switch]$Always)
+{
+	if (-not $Always -and $Text -ne '' -and $Text -notmatch '[\s"]') { return $Text }
+	$Escaped = [regex]::Replace($Text, '(\\*)"', '$1$1\"')
+	$Escaped = [regex]::Replace($Escaped, '(\\+)$', '$1$1')
+	return '"' + $Escaped + '"'
+}
+# never traced: pure text helper; standalone script without Write-MyFunctionTrace.
+function ConvertTo-CiCommandLine ([string]$Path, [string[]]$ArgumentList)
+{
+	$Parts = @(ConvertTo-CiArgument -Text $Path -Always)
+	foreach ($A in $ArgumentList) { $Parts += ConvertTo-CiArgument -Text $A }
+	return ($Parts -join ' ')
+}
 # never traced: converter, runs once per event; standalone script without Write-MyFunctionTrace.
 function Get-CiLevelName ([string]$n)
 {
@@ -107,8 +124,7 @@ try
 		# This script runs elevated (wevtutil needs it); a plain Start-Process would start the app under test as administrator too and change what Smart App Control does.
 		# runas /trustlevel:0x20000 starts it with the normal (unelevated) user token instead.
 		Write-Host ("Launching {0} unelevated ..." -f $Path) -ForegroundColor Cyan
-		$CmdLine = '"' + $Path + '"'
-		if ($ArgumentList) { $CmdLine += ' ' + (($ArgumentList | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' ') }
+		$CmdLine = ConvertTo-CiCommandLine -Path $Path -ArgumentList $ArgumentList
 		& (Join-Path $env:SystemRoot 'System32\runas.exe') /trustlevel:0x20000 $CmdLine
 		if ($LASTEXITCODE -ne 0) { Write-Warning ("Could not start {0} unelevated (runas exit {1}); start it yourself from a normal (non-admin) window while this captures." -f $Path, $LASTEXITCODE) }
 	}
