@@ -12,8 +12,9 @@ Function Test-CDEntryMissing
 		- an entry with a wildcard (* or ?) cannot be tested and is never 'missing';
 		- environment variables (%ProgramFiles%\App\app.exe) are expanded first; if one cannot be expanded the entry is
 		  not 'missing';
-		- the path is tested with -LiteralPath, so [ and ] in a folder name (C:\Apps\Tool[1]\tool.exe) are not read as a
-		  wildcard set. With -Path such an entry looked missing and -RemoveMissing removed a working allow-list entry;
+		- the path is tested with [System.IO.File]::GetAttributes, so [ and ] in a folder name (C:\Apps\Tool[1]\tool.exe) are not read as a
+		  wildcard set, and 'access denied' (a file in another account's profile) is told apart from 'not there': only FileNotFound or
+		  DirectoryNotFound counts as missing, anything else is not missing and is not written to the catch audit;
 		- only a path on a FIXED local drive that is ready can be 'missing'. A mapped network drive, a UNC path, a detached USB
 		  drive or VHD, an empty optical drive and a path with no drive letter are all 'not missing': from the elevated server
 		  they look absent whether or not they are, so their absence proves nothing;
@@ -41,7 +42,15 @@ Function Test-CDEntryMissing
 		if ($Expanded -notmatch '^[A-Za-z]:\\') { return $false }
 		$Drive = New-Object System.IO.DriveInfo($Expanded.Substring(0, 1))
 		if ($Drive.DriveType -ne [System.IO.DriveType]::Fixed -or -not $Drive.IsReady) { return $false }
-		return (-not (Test-Path -LiteralPath $Expanded))
+		# Test-Path answers False for a file it may not look at (access denied, for example a file in another account's profile),
+		# which would list an app that still exists. GetAttributes tells "not there" from "cannot look": only the first is missing.
+		try { [void][System.IO.File]::GetAttributes($Expanded); return $false }
+		catch
+		{
+			$Base = $_.Exception.GetBaseException()
+			# Not found is the one expected answer that means missing; access denied and every other error mean "not missing" and are not audited.
+			return ($Base -is [System.IO.FileNotFoundException] -or $Base -is [System.IO.DirectoryNotFoundException])
+		}
 	}
 	catch
 	{

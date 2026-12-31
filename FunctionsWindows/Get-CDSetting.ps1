@@ -8,6 +8,8 @@ Function Get-CDSetting
 		.DESCRIPTION
 		Returns an array of PSCustomObjects, each with:
 		  Name        - MpPreference property name (used with Set-CDSetting)
+		  Available   - False when Defender does not return the setting (shown as "Not available"; Value is $null)
+		  ReadOnly    - True for Tamper Protection (from IsTamperProtected) and Hide Exclusions; Note says where to change them
 		  FriendlyName- Display label
 		  Value       - Current raw value
 		  Type        - 'Bool', 'Enum', or 'Int'
@@ -49,7 +51,7 @@ Function Get-CDSetting
 			@{ N = 'DisableScanningMappedNetworkDrivesForFullScan'; F = 'Disable Mapped Drives for Full Scan'; T = 'Bool'; D = 'Skips mapped network drives during full scans.' }
 			@{ N = 'CheckForSignaturesBeforeRunningScan'; F = 'Check Signatures Before Scan'; T = 'Bool'; D = 'Checks for updated signatures before starting a scheduled scan.' }
 			@{ N = 'DisableBlockAtFirstSeen'; F = 'Disable Block at First Seen'; T = 'Bool'; D = 'Disables the cloud-based block-at-first-seen feature.' }
-			@{ N = 'DisableTamperProtection'; F = 'Disable Tamper Protection'; T = 'Bool'; D = 'Disables tamper protection. May require additional permissions.' }
+			@{ N = 'DisableTamperProtection'; F = 'Tamper Protection'; T = 'Bool'; D = 'Shows whether Tamper Protection is on (from Defender''s computer status). Read-only: change it in Windows Security or by policy.' }
 			@{ N = 'EnableFileHashComputation'; F = 'Enable File Hash Computation'; T = 'Bool'; D = 'Computes file hashes for all scanned files (increases CPU usage).' }
 			@{ N = 'PUAProtection'; F = 'PUA Protection'; T = 'Enum'; O = $PUAOpts; D = 'Potentially Unwanted Application protection level.' }
 			@{ N = 'MAPSReporting'; F = 'MAPS Reporting'; T = 'Enum'; O = $MAPSOpts; D = 'Microsoft Active Protection Service membership level.' }
@@ -60,16 +62,37 @@ Function Get-CDSetting
 			@{ N = 'DisableCpuThrottleOnIdleScans'; F = 'Disable CPU Throttle on Idle Scans'; T = 'Bool'; D = 'Allows scans to use full CPU when the machine is idle.' }
 			@{ N = 'EnableNetworkProtection'; F = 'Network Protection'; T = 'Enum'; O = $ModeOpts; D = 'Blocks malicious websites and content. Disabled=0, Enabled=1, Audit=2.' }
 			@{ N = 'EnableControlledFolderAccess'; F = 'Controlled Folder Access'; T = 'Enum'; O = $ModeOpts; D = 'Protects folders from unauthorized changes. Values 3/4 (Block/Audit Disk) are read-only when active.' }
-			@{ N = 'HideExclusionsFromLocalUsers'; F = 'Hide Exclusions from Local Users'; T = 'Bool'; D = 'Prevents non-admin users from seeing the exclusions list.' }
+			@{ N = 'HideExclusionsFromLocalUsers'; F = 'Hide Exclusions from Local Users'; T = 'Bool'; D = 'Prevents non-admin users from seeing the exclusions list. Read-only: set by policy.' }
 			@{ N = 'UILockdown'; F = 'UI Lockdown'; T = 'Bool'; D = 'Disables the Defender UI for non-admin users.' }
 		)
 
 		foreach ($Def in $Defs)
 		{
+			# A property Defender does not return is "not available", never False or 0.
+			$Has   = $null -ne $Pref -and $null -ne $Pref.PSObject.Properties[$Def.N] -and $null -ne $Pref.($Def.N)
+			$Value = if ($Has) { $Pref.($Def.N) } else { $null }
+			$ReadOnly = $false; $Note = ''
+			if ($Def.N -eq 'DisableTamperProtection')
+			{
+				# Get-MpPreference returns False for this on a protected PC; the real state is IsTamperProtected.
+				$ReadOnly = $true; $Note = 'Read-only: change Tamper Protection in Windows Security > Virus & threat protection > Virus & threat protection settings, or by policy.'
+				$Value = $null; $Has = $false
+				$Status = $null
+				try { $Status = Get-MpComputerStatus -ErrorAction Stop }
+				catch { Write-MyCatchAudit -Source 'Get-CDSetting: reading the Tamper Protection state' -ErrorRecord $_ }
+				if ($Status -and $null -ne $Status.PSObject.Properties['IsTamperProtected'] -and $null -ne $Status.IsTamperProtected) { $Value = [bool]$Status.IsTamperProtected; $Has = $true }
+			}
+			elseif ($Def.N -eq 'HideExclusionsFromLocalUsers')
+			{
+				$ReadOnly = $true; $Note = 'Read-only: Set-MpPreference has no parameter for this setting. Change it by policy (Group Policy or Intune).'
+			}
 			[PSCustomObject]@{
 				Name         = $Def.N
-				FriendlyName = $Def.F
-				Value        = $Pref.($Def.N)
+				FriendlyName = $(if ($Def.N -eq 'DisableTamperProtection') { 'Tamper Protection (On = protected)' } else { $Def.F })
+				Value        = $Value
+				Available    = $Has
+				ReadOnly     = $ReadOnly
+				Note         = $Note
 				Type         = $Def.T
 				Options      = $Def.O
 				Min          = $Def.Min

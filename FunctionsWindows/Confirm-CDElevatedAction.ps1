@@ -21,8 +21,12 @@ Function Confirm-CDElevatedAction
 		.PARAMETER Title
 		The dialog title.
 
+		.PARAMETER Question
+		Optional text shown below the scrolling message, always visible (the advice to choose No).
+
 		.PARAMETER Message
 		The question. Names and paths only, never a secret.
+		Shown in a read-only, scrolling, word-wrapping text box, so a long list is never cut off.
 
 		.PARAMETER TimeoutSeconds
 		Seconds before the dialog closes with No (default 60).
@@ -36,6 +40,7 @@ Function Confirm-CDElevatedAction
 	(
 		[Parameter(Mandatory)][string]$Title,
 		[Parameter(Mandatory)][string]$Message,
+		[AllowEmptyString()][string]$Question = '',
 		[ValidateRange(5, 3600)][int]$TimeoutSeconds = 60
 	)
 
@@ -64,36 +69,9 @@ Function Confirm-CDElevatedAction
 			Add-Type -Namespace CDNative -Name Win -MemberDefinition $Def
 		}
 
-		$Form                 = New-Object System.Windows.Forms.Form
-		$Form.Text            = $Title
-		$Form.TopMost         = $true
-		$Form.StartPosition   = 'CenterScreen'
-		$Form.FormBorderStyle = 'FixedDialog'
-		$Form.MaximizeBox     = $false
-		$Form.MinimizeBox     = $false
-		$Form.ShowInTaskbar   = $true
-		$Form.ClientSize      = New-Object System.Drawing.Size(560, 380)
-
-		$Label           = New-Object System.Windows.Forms.Label
-		$Label.Text      = $Message
-		$Label.Location  = New-Object System.Drawing.Point(12, 12)
-		$Label.Size      = New-Object System.Drawing.Size(536, 320)
-		$Form.Controls.Add($Label)
-
-		$BtnNo              = New-Object System.Windows.Forms.Button
-		$BtnNo.Text         = 'No'
-		$BtnNo.DialogResult = [System.Windows.Forms.DialogResult]::No
-		$BtnNo.Location     = New-Object System.Drawing.Point(468, 340)
-		$Form.Controls.Add($BtnNo)
-
-		$BtnYes              = New-Object System.Windows.Forms.Button
-		$BtnYes.Text         = 'Yes'
-		$BtnYes.DialogResult = [System.Windows.Forms.DialogResult]::Yes
-		$BtnYes.Location     = New-Object System.Drawing.Point(380, 340)
-		$Form.Controls.Add($BtnYes)
-
-		$Form.AcceptButton = $BtnNo
-		$Form.CancelButton = $BtnNo
+		# The form is built by New-CDConfirmForm (scrolling read-only text box for the message, the question below it, No is the default).
+		$Built = New-CDConfirmForm -Title $Title -Message $Message -Question $Question
+		$Form  = $Built.Form
 
 		# Consume the start-up window state (hidden) on the form that is not shown yet, so the real show below is honoured.
 		$Handle = $Form.Handle

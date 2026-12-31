@@ -31,7 +31,7 @@ $ThreatActionHandler = {
 		if ($SRP.DataObject.Error) { $Failed = [string]$SRP.DataObject.Error }
 		$Now = @{}; foreach ($T in @(Get-CDThreatAction)) { $Now[[string]$T.Level] = [string]$T.Action }; foreach ($Row in $LvThreat.Items) { if ($Now.ContainsKey([string]$Row.Tag)) { $Row.SubItems[1].Text = $Now[[string]$Row.Tag] } }
 		if (-not $Failed) { $StatusLabel.Text = "$($Levels.Count) threat level(s) set to $Action (read back from Defender)." }
-		else { $StatusLabel.Text = "NOT applied, no threat level was changed: $Failed" }
+		else { $StatusLabel.Text = Format-CDRequestFailure -Message $Failed -What "$($Levels.Count) selected threat level(s)" }
 	}
 	catch { $StatusLabel.Text = 'Error: ' + $_.Exception.Message }
 }
@@ -456,6 +456,8 @@ function Save-SacAllowCapture ($Rows)
 
 # Captured allows PLUS the SAC blocks that fall in the same timeframe (earliest..latest allow),
 # merged and sorted chronologically so a saved file shows the full allow/block sequence.
+# Early enough to mean "everything in the Verbose log" (Get-CDEvent would otherwise default to the last boot).
+$script:SacEarliest = [datetime]'2000-01-01'
 function Get-SacCapture
 {
 	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
@@ -464,15 +466,24 @@ function Get-SacCapture
 	# silently missing events - the worst possible outcome for evidence. Callers are ready for it:
 	# the Save button wraps Get-SacCapture in a try/catch that reports to the status line.
 	$Allows = @()
-	try { $Allows = @(Get-CDEvent -Filter SAC-Allow) }
+	# The Verbose log keeps older captures: read all of it (an early -Since), not just "since last boot".
+	try { $Allows = @(Get-CDEvent -Filter SAC-Allow -Since $script:SacEarliest) }
 	catch { throw ('Get-SacCapture: could not read SAC-Allow events - refusing to save a partial capture. {0}' -f $_.Exception.Message) }
-	# Include ALL SAC blocks from the current session (Get-CDEvent default = since last boot), so
-	# BOOT-TIME blocks - e.g. a service blocked as it started at boot, before logging was even on -
-	# appear alongside the allows captured after logging started. That is the "blocked at boot, allowed
-	# after a restart" story. Blocks are logged to the Operational log regardless of the Verbose channel,
-	# are sparse, and are merged + time-sorted with all the allows captured since logging was enabled.
+	# Blocks come from the Operational log, which can hold months, so only the part that matters is taken: from the EARLIER of the
+	# last boot (a service blocked as it started at boot, before logging was on) and the oldest captured allow, so a capture that
+	# spans a restart keeps both sides without filling the file with unrelated history.
 	$Blocks = @()
-	try { $Blocks = @(Get-CDEvent -Filter SAC) }
+	try
+	{
+		$Boot = (Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime
+		$From = $Boot
+		if ($Allows.Count -gt 0)
+		{
+			$Oldest = ($Allows | Measure-Object -Property TimeCreated -Minimum).Minimum
+			if ($Oldest -and $Oldest -lt $From) { $From = $Oldest }
+		}
+		$Blocks = @(Get-CDEvent -Filter SAC -Since $From)
+	}
 	catch { throw ('Get-SacCapture: could not read SAC block events - refusing to save a partial capture. {0}' -f $_.Exception.Message) }
 	if ($Allows.Count -eq 0 -and $Blocks.Count -eq 0) { return @() }
 	return @($Allows + $Blocks) | Sort-Object TimeCreated
@@ -584,7 +595,7 @@ $script:LogAllowsTimer.Add_Tick({
 			$TsBtnLogAllows.Checked = -not $Off.Ok
 			$script:LogAllowsBusy = $false
 			if ($Off.Ok)
-			{ $StatusLabel.Text = 'SAC allow logging auto-off. Pick the SAC-Allow filter and Refresh to view captured allows.' }
+			{ $StatusLabel.Text = 'SAC allow logging auto-off.' + $Off.Note + ' Pick the SAC-Allow filter and Refresh to view captured allows.' }
 			else
 			{ $StatusLabel.Text = 'WARNING: auto-off FAILED - SAC allow logging may STILL BE ON. Turn it off manually. ' + $Off.Why }
 		}
@@ -612,16 +623,23 @@ function Invoke-SacLoggingOff
 
 	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 	$Ok  = $false
+	$Note = ''
 	$Why = ''
 	try
 	{
 		$SRP = Get-CDSRP
 		$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDCIVerbose' -Parameters @{ Disable = $true }
 		$Err = [string]$SRP.DataObject.Error
-		if ([string]::IsNullOrWhiteSpace($Err)) { $Ok = $true } else { $Why = $Err }
+		if ([string]::IsNullOrWhiteSpace($Err))
+		{
+			$Ok = $true
+			# The object that Set-CDCIVerbose returned is in Result.
+			if (@($SRP.DataObject.Result | ForEach-Object { [string]$_.Watchdog }) -contains 'NOT removed') { $Note = ' The auto-off scheduled task could NOT be removed: delete it in Task Scheduler.' }
+		}
+		else { $Why = $Err }
 	}
 	catch { $Why = $_.Exception.Message; Write-MyCatchAudit -Source 'Invoke-SacLoggingOff: Set-CDCIVerbose -Disable request' -ErrorRecord $_ }
-	[PSCustomObject]@{ Ok = $Ok; Why = $Why }
+	[PSCustomObject]@{ Ok = $Ok; Why = $Why; Note = $Note }
 }
 
 $TsBtnLogAllows.Add_CheckedChanged({
@@ -634,7 +652,7 @@ $TsBtnLogAllows.Add_CheckedChanged({
 			# events the user was never offered the chance to keep - silent loss of captured evidence.
 			$LAExisting  = @()
 			$LAReadFailed = $false
-			try { $LAExisting = @(Get-CDEvent -Filter SAC-Allow) }
+			try { $LAExisting = @(Get-CDEvent -Filter SAC-Allow -Since $script:SacEarliest) }   # the whole Verbose log, including a capture from before a restart
 			catch { $LAReadFailed = $true }
 
 			if ($LAReadFailed)
@@ -717,7 +735,7 @@ $TsBtnLogAllows.Add_CheckedChanged({
 			{
 				$Off = Invoke-SacLoggingOff
 				if ($Off.Ok)
-				{ $StatusLabel.Text = 'SAC allow logging OFF.' }
+				{ $StatusLabel.Text = 'SAC allow logging OFF.' + $Off.Note }
 				else
 				{
 					# The request FAILED on the server: the channel may still be logging. Keep the toggle showing ON
@@ -753,7 +771,7 @@ $Form.Add_Shown({
 						if ($LcOff.Ok)
 						{
 							$script:LogAllowsBusy = $true; $TsBtnLogAllows.Checked = $false; $script:LogAllowsBusy = $false
-							$StatusLabel.Text = 'SAC allow logging turned OFF.'
+							$StatusLabel.Text = 'SAC allow logging turned OFF.' + $LcOff.Note
 						}
 						else
 						{ $StatusLabel.Text = 'WARNING: could not turn SAC allow logging off - it may still be ON. ' + $LcOff.Why }

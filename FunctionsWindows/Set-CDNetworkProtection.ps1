@@ -54,6 +54,7 @@ Function Set-CDNetworkProtection
 	}
 	catch
 	{
+		[void](Write-CDUnconfirmedEvent -EventId 4007 -Subject ("Network Protection set to {0}" -f $Mode) -ErrorMessage $_.Exception.Message)
 		if ($_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDNetworkProtection: writing Network Protection state' -ErrorRecord $_ }
 		throw
 	}

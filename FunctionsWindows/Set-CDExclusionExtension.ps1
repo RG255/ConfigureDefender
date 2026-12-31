@@ -68,6 +68,7 @@ Function Set-CDExclusionExtension
 	}
 	catch
 	{
+		[void](Write-CDUnconfirmedEvent -EventId 4002 -Subject ("extension exclusion {0}: {1}" -f $Verb, $Extension) -ErrorMessage $_.Exception.Message)
 		if ($_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDExclusionExtension: writing extension exclusion' -ErrorRecord $_ }
 		throw
 	}

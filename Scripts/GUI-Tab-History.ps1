@@ -193,12 +193,12 @@ $TsBtnHistRefresh.Add_Click({
 					$Li = New-Object System.Windows.Forms.ListViewItem($DetStr)
 					$Li.SubItems.Add([string]$D.ThreatName) | Out-Null
 					$Li.SubItems.Add([string]$D.Severity)   | Out-Null
-					$Li.SubItems.Add([string]$D.Status)     | Out-Null
+					$Li.SubItems.Add([string]$D.Status + $(if ($null -eq $D.IsActive) { ' (active state unknown)' } else { '' })) | Out-Null
 					$Li.SubItems.Add([string]$D.Action)     | Out-Null
 					$Li.SubItems.Add([string]$D.Source)     | Out-Null
 					$Li.SubItems.Add($(if ($D.User) { [string]$D.User } else { 'Unknown' })) | Out-Null
 					$Li.SubItems.Add($ProcStr)              | Out-Null
-					$Li.ForeColor = Get-HistItemColor -Status $D.Status -ActionSuccess $D.ActionSuccess -IsActive $D.IsActive
+					$Li.ForeColor = Get-HistItemColor -Status $D.Status -ActionSuccess $D.ActionSuccess -IsActive ($D.IsActive -ne $false)
 					$Li.Tag       = $D
 					$LvHist.Items.Add($Li) | Out-Null
 				}
@@ -207,7 +207,8 @@ $TsBtnHistRefresh.Add_Click({
 			finally { $LvHist.EndUpdate() }
 			Add-EmptyPlaceholder $LvHist 'No detections found'
 			$script:HistLoaded = $true
-			$StatusLabel.Text  = "History: $($Rows.Count) detection(s)"
+			$Unknown = @($Rows | Where-Object { $null -eq $_.IsActive }).Count
+			$StatusLabel.Text  = "History: $($Rows.Count) detection(s)" + $(if ($Unknown) { "; for $Unknown it is not known whether the threat is still active" } else { '' })
 		}
 		catch { $StatusLabel.Text = 'Error: ' + $_.Exception.Message }
 		finally

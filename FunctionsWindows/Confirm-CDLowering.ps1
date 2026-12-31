@@ -31,12 +31,9 @@ Function Confirm-CDLowering
 	{
 		$Lines = @($Lines | Where-Object { $_ })
 		if ($Lines.Count -eq 0) { return $true }
-		$Max   = 12
-		$Shown = @($Lines | Select-Object -First $Max)
-		$Text  = "This request LOWERS protection in Microsoft Defender:`r`n`r`n" + (($Shown | ForEach-Object { '- ' + $_ }) -join "`r`n")
-		if ($Lines.Count -gt $Shown.Count) { $Text += "`r`n...and $($Lines.Count - $Shown.Count) more." }
-		$Text += "`r`n`r`nApply ALL of it? If you choose No, nothing is changed. Choose No unless you asked for this just now."
-		return [bool](Confirm-CDElevatedAction -Title $Title -Message $Text)
+		$Text = 'This request makes {0} change(s) that LOWER protection in Microsoft Defender:' -f $Lines.Count
+		$Text += "`r`n`r`n" + (($Lines | ForEach-Object { '- ' + $_ }) -join "`r`n")
+		return [bool](Confirm-CDElevatedAction -Title $Title -Message $Text -Question 'Apply ALL of it? No changes anything. Choose No unless you asked for this just now.')
 	}
 	catch
 	{

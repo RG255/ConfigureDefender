@@ -104,18 +104,15 @@ $TsBtnCFRemove.Add_Click({
 		{
 			$SRP      = Get-CDSRP
 			$Ok       = 0
-			$ErrCount = 0
+			$Failures = @()
 			foreach ($Li in $Selected)
 			{
 				$F       = $Li.Text
 				$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDControlledFolder' -Parameters @{ Folder = [string]$F; Remove = $true }
-				if ($SRP.DataObject.Error)
-				{ $ErrCount++; $StatusLabel.Text = "Error: $($SRP.DataObject.Error)" }
-				else
-				{ $Ok++ }
+				if ($SRP.DataObject.Error) { $Failures += "'$F': $($SRP.DataObject.Error)" } else { $Ok++ }
 			}
 			if ($Ok -gt 0) { $TsBtnCFRefresh.PerformClick() }
-			if ($ErrCount -gt 0) { $StatusLabel.Text = "Removed $Ok, $ErrCount error(s)." }
+			if ($Failures.Count -gt 0) { $StatusLabel.Text = Get-CDRemoveSummary -Removed $Ok -Failure $Failures }
 		}
 		catch { $StatusLabel.Text = 'Error: ' + $_.Exception.Message }
 	})
@@ -307,9 +304,14 @@ $LvApps.Add_DoubleClick({
 				# Add the new entry FIRST: if it fails the original is untouched. Removing first lost the
 				# original whenever the add then failed.
 				$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDAllowedApplication' -Parameters @{ Path = [string]$NewPath; Add = $true; Force = $true }
-				if ($SRP.DataObject.Error) { $StatusLabel.Text = "Error adding new entry (old entry left as it was): $($SRP.DataObject.Error)"; return }
+				if ($SRP.DataObject.Error)
+				{
+					$TsBtnAppsRefresh.PerformClick()   # show what Defender holds now; the message below must not be overwritten
+					$StatusLabel.Text = "Edit stopped at the first step (add the new entry; the old entry was not touched). " + (Format-CDRequestFailure -Message $SRP.DataObject.Error -What 'edit, add new entry')
+					return
+				}
 				$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDAllowedApplication' -Parameters @{ Path = [string]$OldPath; Remove = $true }
-				$Partial = if ($SRP.DataObject.Error) { "New entry added, but the old one could not be removed: $($SRP.DataObject.Error)" } else { $null }
+				$Partial = if ($SRP.DataObject.Error) { "Half-finished edit: the new entry was added, but removing the old one failed, so BOTH may now be listed. " + (Format-CDRequestFailure -Message $SRP.DataObject.Error -What 'edit, remove old entry') } else { $null }
 				$TsBtnAppsRefresh.PerformClick()   # refresh first: it sets "loaded", which must not overwrite the error
 				if ($Partial) { $StatusLabel.Text = $Partial }
 			}
@@ -324,18 +326,15 @@ $TsBtnAppsRemove.Add_Click({
 		{
 			$SRP      = Get-CDSRP
 			$Ok       = 0
-			$ErrCount = 0
+			$Failures = @()
 			foreach ($Li in $Selected)
 			{
 				$A       = $Li.SubItems[1].Text
 				$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDAllowedApplication' -Parameters @{ Path = [string]$A; Remove = $true }
-				if ($SRP.DataObject.Error)
-				{ $ErrCount++; $StatusLabel.Text = "Error: $($SRP.DataObject.Error)" }
-				else
-				{ $Ok++ }
+				if ($SRP.DataObject.Error) { $Failures += "'$A': $($SRP.DataObject.Error)" } else { $Ok++ }
 			}
 			if ($Ok -gt 0) { $TsBtnAppsRefresh.PerformClick() }
-			if ($ErrCount -gt 0) { $StatusLabel.Text = "Removed $Ok, $ErrCount error(s)." }
+			if ($Failures.Count -gt 0) { $StatusLabel.Text = Get-CDRemoveSummary -Removed $Ok -Failure $Failures }
 		}
 		catch { $StatusLabel.Text = 'Error: ' + $_.Exception.Message }
 	})
@@ -352,17 +351,14 @@ $TsBtnAppsRemoveMissing.Add_Click({
 			if ($Answer -ne 'Yes') { $StatusLabel.Text = 'Remove missing cancelled; nothing was removed.'; return }
 			$SRP      = Get-CDSRP
 			$Ok       = 0
-			$ErrCount = 0
+			$Failures = @()
 			foreach ($A in $Missing)
 			{
 				$SRP.DataObject = Invoke-CDRequest -SRP $SRP -Function 'Set-CDAllowedApplication' -Parameters @{ Path = [string]$A; Remove = $true }
-				if ($SRP.DataObject.Error)
-				{ $ErrCount++; $StatusLabel.Text = "Error: $($SRP.DataObject.Error)" }
-				else
-				{ $Ok++ }
+				if ($SRP.DataObject.Error) { $Failures += "'$A': $($SRP.DataObject.Error)" } else { $Ok++ }
 			}
 			if ($Ok -gt 0) { $TsBtnAppsRefresh.PerformClick() }
-			$StatusLabel.Text = if ($ErrCount -gt 0) { "Removed $Ok missing application(s), $ErrCount error(s)." } else { "Removed $Ok missing application(s)." }
+			$StatusLabel.Text = Get-CDRemoveSummary -Removed $Ok -What ' missing application(s)' -Failure $Failures
 		}
 		catch { $StatusLabel.Text = 'Error: ' + $_.Exception.Message }
 	})

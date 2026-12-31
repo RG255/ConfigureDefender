@@ -119,9 +119,9 @@ Describe 'Module Import' {
 
 # ============================================================
 Describe 'Data Structures' {
-	It 'ASRRules should contain exactly 17 entries' {
+	It 'ASRRules should contain exactly 19 entries' {
 		$Rules = (Get-Module ConfigureDefender).Invoke({ $script:ASRRules })
-		$Rules.Count | Should -Be 17
+		$Rules.Count | Should -Be 19
 	}
 
 	It 'ASRRules keys should all be lowercase GUIDs' {
@@ -221,8 +221,8 @@ Describe 'Get-CDASRRule' {
 		Mock -ModuleName ConfigureDefender Get-MpPreference { return $Script:MpPref }
 	}
 
-	It 'Should return exactly 17 objects' {
-		@(Get-CDASRRule).Count | Should -Be 17
+	It 'Should return exactly 19 objects' {
+		@(Get-CDASRRule).Count | Should -Be 19
 	}
 
 	It 'Each object should have GUID, Action, Description properties' {
@@ -458,7 +458,7 @@ Describe 'Set-CDASRRule' {
 		Should -Invoke Add-MpPreference -ModuleName ConfigureDefender -Times 1
 	}
 
-	It 'AddAll: should call Add-MpPreference ONCE, with all 17 rules (was one call per rule)' {
+	It 'AddAll: should call Add-MpPreference ONCE, with all 19 rules (was one call per rule)' {
 		Set-CDASRRule -AddAll -Action Disabled
 		Should -Invoke Add-MpPreference -ModuleName ConfigureDefender -Times 1 -Exactly
 	}
@@ -864,14 +864,14 @@ Describe 'Set-CDSetting' {
 		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 0 -Exactly
 	}
 
-	It 'names Tamper Protection as the cause when it is on and the value does not change, and does not audit it as a fault' {
+	It 'names Tamper Protection as the cause when it is on and the value does not change, writes a NOT CONFIRMED event and no catch-audit' {
 		Mock -ModuleName ConfigureDefender Confirm-CDChange { & (Get-Module ConfigureDefender) { param($D, $C) Invoke-CDReadBack -Description $D -Check $C -Attempts 1 -DelayMilliseconds 0 } $Description $Check }
 		Mock -ModuleName ConfigureDefender Set-MpPreference {}
 		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ DisableArchiveScanning = $false } }
 		Mock -ModuleName ConfigureDefender Get-MpComputerStatus { [PSCustomObject]@{ IsTamperProtected = $true } }
 		Mock -ModuleName ConfigureDefender Write-MyCatchAudit {}
 		{ Set-CDSetting -Name 'DisableArchiveScanning' -Value $true } | Should -Throw -ExpectedMessage '*Tamper Protection is on and is blocking this change*try again.'
-		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 0 -Exactly
+		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 1 -Exactly -ParameterFilter { $Message -like 'NOT CONFIRMED:*' }
 		Should -Invoke -ModuleName ConfigureDefender Write-MyCatchAudit -Times 0 -Exactly
 	}
 
@@ -1178,8 +1178,8 @@ Describe 'Settings tab never trusts the value it typed' {
 		Test-CDSettingMatch ([System.DayOfWeek]::Monday)  2 | Should -BeFalse
 	}
 
-	It 'Test-CDSettingMatch counts an uncomparable value as a match (no false alarm)' {
-		Test-CDSettingMatch 'not a number' 5 | Should -BeTrue
+	It 'Test-CDSettingMatch counts an uncomparable value as NOT matching (no silent success)' {
+		Test-CDSettingMatch 'not a number' 5 | Should -BeFalse
 	}
 
 	It 'the edit handler re-reads Defender after the request and no longer writes the typed value into the cache' {
@@ -1736,14 +1736,14 @@ Describe 'Get-CDASRRule lists configured rules this module does not know' {
 	It 'matches a configured id regardless of case' {
 		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ AttackSurfaceReductionRules_Ids = @('BE9BA2D9-53EA-4CDC-84E5-9B1EEEE46550'); AttackSurfaceReductionRules_Actions = @(1) } }
 		$R = @(Get-CDASRRule)
-		$R.Count | Should -Be 17
+		$R.Count | Should -Be 19
 		($R | Where-Object GUID -eq 'be9ba2d9-53ea-4cdc-84e5-9b1eeee46550').Action | Should -BeExactly 'Blocked'
 	}
 
 	It 'adds an extra row for a configured rule that is not in the table' {
 		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ AttackSurfaceReductionRules_Ids = @('be9ba2d9-53ea-4cdc-84e5-9b1eeee46550', '11111111-2222-3333-4444-555555555555'); AttackSurfaceReductionRules_Actions = @(1, 2) } }
 		$R = @(Get-CDASRRule)
-		$R.Count | Should -Be 18
+		$R.Count | Should -Be 20
 		$Extra = $R | Where-Object GUID -eq '11111111-2222-3333-4444-555555555555'
 		$Extra | Should -Not -BeNullOrEmpty
 		$Extra.Action | Should -BeExactly 'Audit'
@@ -1751,10 +1751,10 @@ Describe 'Get-CDASRRule lists configured rules this module does not know' {
 		$R[-1].GUID | Should -BeExactly '11111111-2222-3333-4444-555555555555'   # the unknown ones come after the known ones
 	}
 
-	It 'still returns exactly the 17 known rules, all Not Set, when nothing is configured' {
+	It 'still returns exactly the 19 known rules, all Not Set, when nothing is configured' {
 		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ AttackSurfaceReductionRules_Ids = $null; AttackSurfaceReductionRules_Actions = $null } }
 		$R = @(Get-CDASRRule)
-		$R.Count | Should -Be 17
+		$R.Count | Should -Be 19
 		@($R | Where-Object Action -ne 'Not Set').Count | Should -Be 0
 	}
 }
@@ -1780,9 +1780,9 @@ Describe 'Set-CDASRRule: GUID validation and one-call add / remove' {
 		Should -Invoke -ModuleName ConfigureDefender Add-MpPreference -Times 1 -Exactly
 	}
 
-	It 'AddAll makes ONE call with all 17 ids and a matching action for each' {
+	It 'AddAll makes ONE call with all 19 ids and a matching action for each' {
 		Set-CDASRRule -AddAll -Action Audit
-		Should -Invoke -ModuleName ConfigureDefender Add-MpPreference -Times 1 -Exactly -ParameterFilter { @($AttackSurfaceReductionRules_Ids).Count -eq 17 -and @($AttackSurfaceReductionRules_Actions).Count -eq 17 -and (@($AttackSurfaceReductionRules_Actions | Where-Object { [int]$_ -eq 2 }).Count -eq 17) }
+		Should -Invoke -ModuleName ConfigureDefender Add-MpPreference -Times 1 -Exactly -ParameterFilter { @($AttackSurfaceReductionRules_Ids).Count -eq 19 -and @($AttackSurfaceReductionRules_Actions).Count -eq 19 -and (@($AttackSurfaceReductionRules_Actions | Where-Object { [int]$_ -eq 2 }).Count -eq 19) }
 	}
 
 	It 'RemoveAll makes ONE call with every configured id' {
@@ -2375,7 +2375,7 @@ Describe '0.6: every change to Defender is recorded in the Application event log
 		@{ Name = 'Set-CDASRExclusion add';        Block = { Set-CDASRExclusion -Path 'C:\MyApp\' -Add };                   Id = 4002; Match = 'ASR-only exclusion added: C:\\MyApp\\' }
 		@{ Name = 'Set-CDASRRule change';          Block = { Set-CDASRRule -GUID 'be9ba2d9-53ea-4cdc-84e5-9b1eeee46550' -Action Disabled }; Id = 4003; Match = 'be9ba2d9-53ea-4cdc-84e5-9b1eeee46550 set to Disabled' }
 		@{ Name = 'Set-CDASRRule remove';          Block = { Set-CDASRRule -RemoveGUID 'be9ba2d9-53ea-4cdc-84e5-9b1eeee46550' }; Id = 4003; Match = 'be9ba2d9-53ea-4cdc-84e5-9b1eeee46550 removed' }
-		@{ Name = 'Set-CDASRRule AddAll';          Block = { Set-CDASRRule -AddAll -Action Audit };                         Id = 4003; Match = 'all 17 known rules set to Audit' }
+		@{ Name = 'Set-CDASRRule AddAll';          Block = { Set-CDASRRule -AddAll -Action Audit };                         Id = 4003; Match = 'all 19 known rules set to Audit' }
 		@{ Name = 'Set-CDASRRule RemoveAll';       Block = { Set-CDASRRule -RemoveAll };                                    Id = 4003; Match = 'all configured rules removed \(1\)' }
 		@{ Name = 'Set-CDControlledFolderAccess';  Block = { Set-CDControlledFolderAccess -Disable };                       Id = 4004; Match = 'Controlled Folder Access set to Disable' }
 		@{ Name = 'Set-CDNetworkProtection';       Block = { Set-CDNetworkProtection -Audit };                              Id = 4007; Match = 'Network Protection set to Audit' }
@@ -2435,7 +2435,7 @@ Describe '0.6: Set-CDSetting accepts only the settings the GUI offers and never 
 		Mock -ModuleName ConfigureDefender Confirm-CDChange { & (Get-Module ConfigureDefender) { param($D, $C) Invoke-CDReadBack -Description $D -Check $C -Attempts 1 -DelayMilliseconds 0 } $Description $Check }
 		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ PUAProtection = 'not-a-number' } }
 		{ Set-CDSetting -Name 'PUAProtection' -Value 2 } | Should -Throw -ExpectedMessage 'Not confirmed*'
-		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 0 -Exactly
+		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 1 -Exactly -ParameterFilter { $Message -like 'NOT CONFIRMED:*' }
 	}
 }
 
@@ -3285,13 +3285,13 @@ Describe 'Second external review: read-back after every change' {
 		InModuleScope ConfigureDefender { { Invoke-CDReadBack -Description 'x' -Check { $false } -Attempts 2 -DelayMilliseconds 0 } | Should -Throw '*Group Policy*' }
 	}
 
-	It 'a setter whose change does not show reports failure and writes NO success event' {
+	It 'a setter whose change does not show reports failure and writes a NOT CONFIRMED event, not the success event' {
 		Mock -ModuleName ConfigureDefender Add-MpPreference {}
 		Mock -ModuleName ConfigureDefender Get-MpComputerStatus { [PSCustomObject]@{ IsTamperProtected = $false } }
 		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ ExclusionPath = @() } }
 		Mock -ModuleName ConfigureDefender Confirm-CDChange { & (Get-Module ConfigureDefender) { param($D, $C) Invoke-CDReadBack -Description $D -Check $C -Attempts 1 -DelayMilliseconds 0 } $Description $Check }
 		{ Set-CDExclusionPath -Path 'C:\Tools\App' -Add } | Should -Throw 'Not confirmed:*'
-		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 0 -Exactly
+		Should -Invoke -ModuleName ConfigureDefender Write-CDAuditEvent -Times 1 -Exactly -ParameterFilter { $Message -like 'NOT CONFIRMED:*' }
 		Should -Invoke -ModuleName ConfigureDefender Write-MyCatchAudit -Times 0 -Exactly
 	}
 
@@ -3402,9 +3402,11 @@ Describe 'Second external review: the elevated process confirms risky changes' {
 		InModuleScope ConfigureDefender {
 			foreach ($N in 'DisableRealtimeMonitoring', 'DisableBehaviorMonitoring', 'DisableIOAVProtection', 'DisableScriptScanning', 'DisableBlockAtFirstSeen', 'DisableTamperProtection')
 			{ Get-CDRiskyChange -Name $N -Value $true | Should -Not -BeNullOrEmpty; Get-CDRiskyChange -Name $N -Value $false | Should -BeNullOrEmpty }
-			foreach ($N in 'MAPSReporting', 'PUAProtection', 'EnableControlledFolderAccess', 'EnableNetworkProtection')
+			foreach ($N in 'PUAProtection', 'EnableControlledFolderAccess', 'EnableNetworkProtection')
 			{ Get-CDRiskyChange -Name $N -Value 0 | Should -Not -BeNullOrEmpty; Get-CDRiskyChange -Name $N -Value 1 | Should -BeNullOrEmpty }
-			Get-CDRiskyChange -Name 'DisableArchiveScanning' -Value $true | Should -BeNullOrEmpty
+			Get-CDRiskyChange -Name 'DisableArchiveScanning' -Value $true | Should -Not -BeNullOrEmpty
+			Get-CDRiskyChange -Name 'MAPSReporting' -Value 0 | Should -Not -BeNullOrEmpty
+			Get-CDRiskyChange -Name 'MAPSReporting' -Value 2 | Should -BeNullOrEmpty
 		}
 	}
 
@@ -3507,11 +3509,11 @@ Describe 'Second external review: documents, task settings, GUI order and module
 
 	It 'the README install step uses Program Files, not Documents' {
 		$T = Get-Content -LiteralPath (Join-Path $Script:ModulePath 'README.md') -Raw
-		$T | Should -Match 'Program Files\\WindowsPowerShell\\Modules\\ConfigureDefender'
+		$T | Should -Match "'C:\\Program Files\\WindowsPowerShell\\Modules'"
 		$T | Should -Not -Match 'Documents\\WindowsPowerShell\\Modules\\ConfigureDefender'
 	}
 
-	It 'README and user guide say 17 ASR rules, not 16' {
+	It 'README and user guide say 19 ASR rules, not 16' {
 		foreach ($F in 'README.md', 'Docs\USERGUIDE.md')
 		{ (Get-Content -LiteralPath (Join-Path $Script:ModulePath $F) -Raw) | Should -Not -Match '\b16 (ASR|attack)' }
 	}
@@ -3613,18 +3615,17 @@ Describe '0.6.6: Confirm-CDLowering asks once for a whole request' {
 	}
 
 	It 'puts every lowering change in ONE box and returns the answer' {
-		Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $false } -ParameterFilter { $Message -match 'rule-one' -and $Message -match 'rule-two' -and $Message -match 'If you choose No, nothing is changed' }
+		Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $false } -ParameterFilter { $Message -match 'rule-one' -and $Message -match 'rule-two' -and $Question -match 'No changes anything' }
 		(& $Script:Mod { Confirm-CDLowering -Lines @('rule-one: Blocked -> Disabled', 'rule-two: Audit -> removed') }) | Should -BeFalse
 		Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 1 -Exactly
 	}
 
-	It 'says how many more there are when the list is long' {
-		Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $true } -ParameterFilter { $Message -match '\.\.\.and 8 more' }
+	It 'lists EVERY change, with the count in the first line, however long the list is' {
+		Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $true } -ParameterFilter { $Message -match '^This request makes 20 change' -and $Message -match 'item 20' -and $Message -notmatch 'more' }
 		(& $Script:Mod { Confirm-CDLowering -Lines (1..20 | ForEach-Object { "item $_" }) }) | Should -BeTrue
-		Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 1 -Exactly -ParameterFilter { $Message -match '\.\.\.and 8 more' }
+		Should -Invoke -ModuleName ConfigureDefender Confirm-CDElevatedAction -Times 1 -Exactly
 	}
 }
-
 # ============================================================
 Describe '0.6.6: every change that LOWERS protection asks, once, before the first write' {
 	BeforeEach {
@@ -3761,7 +3762,7 @@ Describe '0.6.6: every change that LOWERS protection asks, once, before the firs
 			foreach ($N in 'GUI-Tab-ASR.ps1', 'GUI-Tab-ThreatEvents.ps1')
 			{
 				$T = Get-Content -LiteralPath (Join-Path $Script:ModulePath "Scripts\$N") -Raw
-				$T | Should -Match 'NOT applied, none|NOT applied, no threat'
+				$T | Should -Match 'Format-CDRequestFailure'
 				$T | Should -Match '\[string\[\]\]\$(Guids|Levels)'
 			}
 		}

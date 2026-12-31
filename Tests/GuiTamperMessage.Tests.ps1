@@ -30,6 +30,7 @@ Describe 'Settings tab Tamper Protection message' {
 	It 'the pattern finds the sentence in a wrapped error report and nothing else' {
 		Mock -ModuleName ConfigureDefender Confirm-CDElevatedAction { $true }
 		Mock -ModuleName ConfigureDefender Set-MpPreference {}
+		Mock -ModuleName ConfigureDefender Write-CDAuditEvent {}   # without it every run left an entry in the real event log
 		Mock -ModuleName ConfigureDefender Get-MpPreference { [PSCustomObject]@{ DisableRealtimeMonitoring = $false } }
 		Mock -ModuleName ConfigureDefender Get-MpComputerStatus { [PSCustomObject]@{ IsTamperProtected = $true } }
 		$Message = try { Set-CDSetting -Name 'DisableRealtimeMonitoring' -Value $true } catch { $_.Exception.Message }

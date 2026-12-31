@@ -213,6 +213,9 @@ catch
 	throw 'Unable to initialise module: {0}' -f $ModuleName
 }
 
+# PowerShell 7: load Microsoft's Defender module directly, not through the compatibility layer (falls back to the layer on any failure).
+try { [void](Import-CDDefenderModule) } catch { Write-MyCatchAudit -Source 'InitialiseModule.psm1 (ConfigureDefender): direct Defender module load' -ErrorRecord $_ }
+
 # Catch-audit: surface any PERSISTED entries from a previous session/crash, once per process across
 # every vendoring module (see Show-MyCatchAuditPendingNotice's own doc, 2026-09-10). Wrapped so a
 # failure here can never turn into a module-import failure.

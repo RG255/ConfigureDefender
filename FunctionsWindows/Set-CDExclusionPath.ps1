@@ -75,6 +75,7 @@ Function Set-CDExclusionPath
 	}
 	catch
 	{
+		[void](Write-CDUnconfirmedEvent -EventId 4002 -Subject ("path exclusion {0}: {1}" -f $Verb, $Path) -ErrorMessage $_.Exception.Message)
 		if ($_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDExclusionPath: writing path exclusion' -ErrorRecord $_ }
 		throw
 	}

@@ -58,6 +58,7 @@ Function Set-CDControlledFolder
 	}
 	catch
 	{
+		[void](Write-CDUnconfirmedEvent -EventId 4006 -Subject ("Controlled Folder Access protected folder {0}: {1}" -f $Verb, $Folder) -ErrorMessage $_.Exception.Message)
 		if ($_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDControlledFolder: writing protected-folder entry' -ErrorRecord $_ }
 		throw
 	}

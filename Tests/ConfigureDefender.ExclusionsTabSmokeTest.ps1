@@ -131,8 +131,8 @@ try
 	$Lv.Items[0].Selected = $true; $Lv.Items[0].Focused = $true
 	$script:DialogAnswer = 'C:\a\other'
 	Edit-ExclEntry 'Path'; [System.Windows.Forms.Application]::DoEvents()
-	Check 'Edit whose Add fails sends NO remove (old entry kept)' (($script:Sent.Count -eq 1) -and ($script:Sent[0] -like '*Add=True*')) ($script:Sent -join ' | ')
-	Check 'status says the old entry was left as it was' ($StatusLabel.Text -like '*old entry left as it was*') $StatusLabel.Text
+	Check 'Edit whose Add fails sends NO remove (old entry kept)' ((@($script:Sent | Where-Object { $_ -like '*Remove=True*' }).Count -eq 0) -and ($script:Sent[0] -like '*Add=True*')) ($script:Sent -join ' | ')
+	Check 'status says the old entry was left as it was' ($StatusLabel.Text -like '*old entry was not touched*') $StatusLabel.Text
 	$script:FakeError = $null
 
 	# ---- remove ----

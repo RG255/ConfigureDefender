@@ -102,6 +102,10 @@ $script:FunctionExportTable = @{
 	'Test-CDAsrRuleState'          = $false
 	'Confirm-CDElevatedAction'     = $false
 	'Confirm-CDLowering'           = $false
+	'Get-CDLongPath'               = $false
+	'Import-CDDefenderModule'      = $false
+	'Write-CDUnconfirmedEvent'     = $false
+	'New-CDConfirmForm'            = $false
 	'Resolve-CDPromptPath'         = $false
 	'Get-CDRiskyChange'            = $false
 	'Assert-CDSwitchTrue'          = $false
@@ -115,7 +119,8 @@ $script:FunctionExportTable = @{
 	'Close-CDPipeSession'          = $true
 	'Get-CDSendRequestParam'      = $true
 	'Test-CDPipeSession'           = $true
-	# GUI launcher
+	# GUI launcher; the function that starts its process is internal
+	'Invoke-CDGuiProcess'          = $false
 	'Start-ConfigureDefenderGUI'   = $true
 	# Vendored catch-audit utilities (2026-09-07) - Write-MyCatchAudit
 	# is called only from inside a Catch block, never by a user, so it must be explicit here: this
@@ -178,6 +183,8 @@ $script:ASRRules = [ordered]@{
 	'd3e037e1-3eb8-44c8-a917-57927947596d' = 'Block JavaScript or VBScript from launching downloaded executable content'
 	'd4f940ab-401b-4efc-aadc-ad5f3c50688a' = 'Block all Office applications from creating child processes'
 	'e6db77e5-3df2-4cf1-b95a-636979351e5b' = 'Block persistence through WMI event subscription'
+	'33ddedf1-c6e0-47cb-833e-de6133960387' = 'Block rebooting machine in Safe Mode (Safe Mode stays available from the Windows recovery screen)'
+	'a8f5898e-1dc8-49a9-9878-85004b8a61e6' = 'Block Webshell creation for Servers (Windows Server only - not applied on Windows 10/11)'
 	# Preview rules - not yet in stable Windows 10 release
 	'c0033c00-d16d-4114-a5a0-5c8d8c0b966c' = 'Block use of copied or impersonated system tools (Preview)'
 }

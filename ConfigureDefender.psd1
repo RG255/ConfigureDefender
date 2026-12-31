@@ -62,6 +62,8 @@
 	FileList          = @()
 	PrivateData       = @{
 		ModuleName = 'ConfigureDefender'
+		# The GitHub release: the folder and ModuleVersion stay the same for every x.y.n release.
+		Release    = '0.6.7'
 		ModuleVars = @{
 			''      = @{
 				1 = 'DefineVariables.ps1'

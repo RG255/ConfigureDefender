@@ -414,13 +414,27 @@ function Get-CDStatusKind
 
 	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 
-	if ($Text -match '^(Error|NOT applied|Operation failed|Save failed|Open failed|Could not|Not added|Unknown|Logging not started|Log Allows|WARNING)' -or
+	if ($Text -match '^(Error|NOT applied|NOT confirmed|Half-finished edit|Edit stopped|Result uncertain|Operation failed|Save failed|Open failed|Could not|Not added|Unknown|Logging not started|Log Allows|WARNING)' -or
 		$Text -match ', [1-9]\d* error\(s\)' -or $Text -match 'could not be removed')
 	{ return 'Error' }
 	if ($Text -match '^(Set |Added |New entry added|Removed |Saved |Loaded |Showing |History:|SAC allow logging (ON|OFF|turned OFF|auto-off))' -or
 		$Text -match '^\d+ .*\bset( to|\.)' -or $Text -match '\bloaded \(' -or $Text -match '^Threat Actions loaded' -or $Text -match '^[^:]+: \d+ of \d+ shown')
 	{ return 'Success' }
 	return 'Neutral'
+}
+
+function Get-CDRemoveSummary
+{
+	<#
+		.SYNOPSIS
+		The final status text after removing entries: how many went, how many did not, and why the first one failed.
+	#>
+	param ([int]$Removed, [string]$What = '', [string[]]$Failure = @())
+
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
+
+	if ($Failure.Count -eq 0) { return "Removed $Removed$What." }
+	return "Removed $Removed$What, $($Failure.Count) error(s). First one: $($Failure[0])"
 }
 
 function Get-CDStatusSummary
@@ -545,6 +559,59 @@ function Get-CDStatusDetail
 	$Detail
 }
 
+function Get-CDEntryKey
+{
+	<#
+		.SYNOPSIS
+		The comparison key of an exclusion path or process entry: trimmed, lower case, without trailing dots, spaces and slashes.
+
+		.DESCRIPTION
+		Windows ignores a trailing dot or backslash, so 'C:\Tools', 'C:\Tools\' and 'C:\Tools.' are one entry. A drive root keeps its slash.
+		Used to recognise an edit that changes nothing.
+	#>
+	[CmdletBinding()]
+	[OutputType([string])]
+	param([AllowEmptyString()][AllowNull()][string]$Entry)
+
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
+
+	if ([string]::IsNullOrEmpty($Entry)) { return '' }
+	$K = $Entry.Trim()
+	while ($K.Length -gt 3 -and $K -match '[\\/. ]$') { $K = $K.Substring(0, $K.Length - 1) }
+	return $K.ToLowerInvariant()
+}
+
+function Format-CDRequestFailure
+{
+	<#
+		.SYNOPSIS
+		Builds the status-bar text for a failed request, saying "nothing was changed" only when that is true.
+
+		.DESCRIPTION
+		A refusal ("Not changed:", "Not set:", "Not added:", "Not removed:", including one wrapped in an error dump) means Defender was
+		never written to, so the text says nothing was changed. Anything else, "Not confirmed:" included, may have changed something, so
+		the text says the result is uncertain and that the list shows what Defender reports now.
+
+		.PARAMETER Message
+		The error text from the request (DataObject.Error or an exception message).
+
+		.PARAMETER What
+		Short description of the request, for example "3 ASR rule(s)".
+	#>
+	[CmdletBinding()]
+	[OutputType([string])]
+	param([AllowEmptyString()][AllowNull()][string]$Message, [string]$What = 'the request')
+
+	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
+
+	$Text = if ($null -eq $Message) { '' } else { $Message }
+	$Flat = $Text -replace '\s+', ' '
+	$Unconfirmed = $Flat -match 'Not confirmed:'
+	$Refusal = (-not $Unconfirmed) -and ($Flat -match '(^|Message : |: ")\s*(Error: )?Not (added|removed|changed|set):')
+	if ($Refusal) { return "NOT applied, nothing was changed ($What): $Text" }
+	return "Result uncertain ($What): $Text The list shows what Defender reports now."
+}
+
 # ---------------------------------------------------------------------------
 # Setting comparison helper
 # ---------------------------------------------------------------------------
@@ -557,7 +624,7 @@ function Test-CDSettingMatch
 
 		.DESCRIPTION
 		Booleans compare as booleans, integers and enums as integers, anything else as text. A value that cannot be
-		compared counts as a match, so an odd type never raises a false 'not applied' warning. (Set-CDSetting does the
+		compared counts as NOT a match, so an odd or missing value is reported as unconfirmed, never as success. (Set-CDSetting does the
 		same check on the server side; the GUI repeats it on the re-read value so it never trusts what it typed.)
 	#>
 	[CmdletBinding()]
@@ -571,7 +638,7 @@ function Test-CDSettingMatch
 		if ($Wanted -is [ValueType]) { return ([int64]$Actual -eq [int64]$Wanted) }
 		return ([string]$Actual -eq [string]$Wanted)
 	}
-	catch { return $true }
+	catch { return $false }
 }
 
 # ---------------------------------------------------------------------------

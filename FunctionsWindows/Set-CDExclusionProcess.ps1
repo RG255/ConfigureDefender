@@ -69,6 +69,7 @@ Function Set-CDExclusionProcess
 	}
 	catch
 	{
+		[void](Write-CDUnconfirmedEvent -EventId 4002 -Subject ("process exclusion {0}: {1}" -f $Verb, $Process) -ErrorMessage $_.Exception.Message)
 		if ($_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDExclusionProcess: writing process exclusion' -ErrorRecord $_ }
 		throw
 	}

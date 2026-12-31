@@ -16,10 +16,13 @@ $ASRActionHandler = {
 		$Failed = $null
 		if ($SRP.DataObject.Error) { $Failed = [string]$SRP.DataObject.Error }
 		$Now = @{}; foreach ($R in @(Get-CDASRRule)) { $Now[[string]$R.GUID] = [string]$R.Action }; foreach ($Row in $LvASR.Items) { if ($Now.ContainsKey([string]$Row.Tag)) { $Row.Text = $Now[[string]$Row.Tag]; $Row.ForeColor = Get-ASRItemColor $Now[[string]$Row.Tag] } }
+		# The rule for Windows Server is ignored by Defender on Windows 10/11: say so instead of counting it as set.
+		$ServerRule = 'a8f5898e-1dc8-49a9-9878-85004b8a61e6'
+		$Skipped    = [int]($Guids -contains $ServerRule -and $Now[$ServerRule] -ne [string]$Action)
 		if (-not $Failed)
-		{ $StatusLabel.Text = "$($Guids.Count) rule(s) set to $Action." }
+		{ $StatusLabel.Text = "$($Guids.Count - $Skipped) rule(s) set to $Action." + $(if ($Skipped) { ' The rule for Windows Server only was skipped.' } else { '' }) }
 		else
-		{ $StatusLabel.Text = "NOT applied, none of the $($Guids.Count) selected rule(s) was changed: $Failed" }
+		{ $StatusLabel.Text = Format-CDRequestFailure -Message $Failed -What "$($Guids.Count) selected ASR rule(s)" }
 	}
 	catch { $StatusLabel.Text = 'Error: ' + $_.Exception.Message }
 }

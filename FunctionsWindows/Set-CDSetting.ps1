@@ -43,6 +43,12 @@ Function Set-CDSetting
 	$KnownCause = $false
 	try
 	{
+		# Two settings Defender does not let this function change: refuse them before anything is sent.
+		if ($Name -eq 'DisableTamperProtection')
+		{ throw 'Not set: Tamper Protection cannot be changed here (Defender does not document or honour this setting through Set-MpPreference). Change it in Windows Security > Virus & threat protection > Virus & threat protection settings, or by policy.' }
+		if ($Name -eq 'HideExclusionsFromLocalUsers')
+		{ throw 'Not set: Hide Exclusions from Local Users cannot be changed here (Set-MpPreference has no such parameter). Change it by policy (Group Policy or Intune), not in this tool.' }
+
 		# A request string reaches this function as text, and a [bool] Set-MpPreference parameter rejects the
 		# strings '$true' / 'true' - turn them into real booleans. Other values (integers, enums) pass through.
 		if ($Value -is [string] -and $Value -match '^\s*\$?(true|false)\s*$')
@@ -69,11 +75,11 @@ Function Set-CDSetting
 
 		# Read it back (up to four tries). With Tamper Protection on (or a policy in force) Set-MpPreference returns with NO error and
 		# changes nothing, so a call that did not throw proves nothing. A property absent from the preference object cannot be
-		# checked and passes; a value present but not comparable fails the check (never assumed to match).
+		# checked, so it is NOT confirmed; a value present but not comparable fails the check (never assumed to match).
 		$Want = $Value; $PropName = $Name
 		Confirm-CDChange -Description ("{0} = {1}" -f $Name, $Value) -Check {
 			$Pref = Get-MpPreference -ErrorAction Stop
-			if (-not $Pref.PSObject.Properties[$PropName]) { return $true }
+			if (-not $Pref.PSObject.Properties[$PropName]) { return $false }   # Defender does not return it, so nothing can be confirmed
 			$After = $Pref.$PropName
 			try
 			{
@@ -85,6 +91,7 @@ Function Set-CDSetting
 	}
 	catch
 	{
+		[void](Write-CDUnconfirmedEvent -EventId 4001 -Subject ("setting {0} = {1}" -f $Name, $Value) -ErrorMessage $_.Exception.Message)
 		if (-not $KnownCause -and $_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDSetting: writing Defender preference' -ErrorRecord $_ }
 		throw
 	}

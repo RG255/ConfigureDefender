@@ -58,6 +58,7 @@ Function Set-CDAllowedApplication
 	If (1 -band ($env:MyFunctionTraceEnabled -as [Int])) { Write-MyFunctionTrace }
 
 	$Audit = [System.Collections.Generic.List[string]]::new()
+	$Subject = $null
 	try
 	{
 		Assert-CDSwitchTrue -Bound $PSBoundParameters -Name 'Add', 'Remove', 'RemoveMissing'
@@ -69,6 +70,7 @@ Function Set-CDAllowedApplication
 				if ($Verdict.Verdict -eq 'Reject') { throw "Not added: '$Path' - $($Verdict.Reason)" }
 				if ($Verdict.Verdict -eq 'NeedsForce' -and -not $Force) { throw "Not added: '$Path' - $($Verdict.Reason) Use -Force to add it anyway." }
 				Add-MpPreference -ControlledFolderAccessAllowedApplications $Path
+				$Subject = "allowed application added: $Path"
 				Confirm-CDChange -Description "allowed application '$Path' added" -Check { Test-CDPreferenceEntry -Property ControlledFolderAccessAllowedApplications -Value $Path -Present $true }
 				$Audit.Add("Defender Controlled Folder Access allowed application added: $Path")
 			}
@@ -76,6 +78,7 @@ Function Set-CDAllowedApplication
 			{
 				if ($Path -match '[\x00-\x1F]') { throw "Not removed: '$Path' contains a control character." }
 				Remove-MpPreference -ControlledFolderAccessAllowedApplications $Path
+				$Subject = "allowed application removed: $Path"
 				Confirm-CDChange -Description "allowed application '$Path' removed" -Check { Test-CDPreferenceEntry -Property ControlledFolderAccessAllowedApplications -Value $Path -Present $false }
 				$Audit.Add("Defender Controlled Folder Access allowed application removed: $Path")
 			}
@@ -89,6 +92,7 @@ Function Set-CDAllowedApplication
 					if (Test-CDEntryMissing $Item)
 					{
 						Remove-MpPreference -ControlledFolderAccessAllowedApplications $Item
+						$Subject = "allowed application removed (missing): $Item"
 						Confirm-CDChange -Description "allowed application '$Item' removed" -Check { Test-CDPreferenceEntry -Property ControlledFolderAccessAllowedApplications -Value $Item -Present $false }
 						$Audit.Add("Defender Controlled Folder Access allowed application removed (missing): $Item")
 					}
@@ -100,6 +104,7 @@ Function Set-CDAllowedApplication
 	{
 		# Entries removed before a failure were still removed: record them as well
 		foreach ($Line in $Audit) { Write-CDAuditEvent -EventId 4005 -Message $Line }
+		if ($Subject) { [void](Write-CDUnconfirmedEvent -EventId 4005 -Subject $Subject -ErrorMessage $_.Exception.Message) }
 		If ($_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDAllowedApplication: writing allowed-application entry' -ErrorRecord $_ }   # a refusal or an unconfirmed change is not a fault
 		throw
 	}

@@ -72,8 +72,15 @@ Function Assert-CDExclusionPath
 			throw "Not added: '$Path' is a broad $($Kind.ToLowerInvariant()) exclusion (a whole drive or share, a core system folder, a wide wildcard, an executable or script file type, a general interpreter or a very wide address range) and would exempt a large part of the system from Defender scanning. Add -AllowBroad to add it anyway."
 		}
 		$Resolved = Resolve-CDPromptPath -Path $Path -MaxLength 2000
-		if ($Broad -and -not (Confirm-CDElevatedAction -Title 'ConfigureDefender - broad exclusion' -Message ("Add this BROAD {0} exclusion to Microsoft Defender?`r`n`r`n{1}{2}`r`n`r`nIt would exempt a large part of the system from scanning. Choose No unless you asked for this just now." -f $Kind.ToLowerInvariant(), $Shown, $(if ($Resolved -ne $Path) { "`r`n(as sent: " + (Resolve-CDPromptPath -Path $Path -MaxLength 120 -ShortenOnly) + ')' } else { '' }))))
-		{ throw "Not added: the broad $($Kind.ToLowerInvariant()) exclusion '$Path' was not confirmed in the elevated session (declined or timed out)." }
+		if ($Broad)
+		{
+			$AsSent = if ($Resolved -ne $Path) { "`r`n`r`n(as sent: " + (Resolve-CDPromptPath -Path $Path -MaxLength 2000 -ShortenOnly) + ')' } else { '' }
+			$Asked = Confirm-CDElevatedAction -Title 'ConfigureDefender - broad exclusion' `
+				-Message ("Add this BROAD {0} exclusion to Microsoft Defender?`r`n`r`n{1}{2}" -f $Kind.ToLowerInvariant(), $Resolved, $AsSent) `
+				-Question 'It would exempt a large part of the system from scanning. Choose No unless you asked for this just now.'
+			if (-not $Asked)
+			{ throw "Not added: the broad $($Kind.ToLowerInvariant()) exclusion '$Path' was not confirmed in the elevated session (declined or timed out)." }
+		}
 		return $Broad
 	}
 	catch

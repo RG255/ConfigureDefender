@@ -40,7 +40,11 @@ function Update-SettingsView
 	{
 		try
 		{
-			$DisplayVal = if ($S.Type -eq 'Bool') {
+			$DisplayVal = if ($S.PSObject.Properties['Available'] -and -not $S.Available) {
+				'Not available'
+			} elseif ($S.Name -eq 'DisableTamperProtection') {
+				if ($S.Value) { 'On' } else { 'Off' }
+			} elseif ($S.Type -eq 'Bool') {
 				if ($S.Value) { 'True' } else { 'False' }
 			} elseif ($S.Type -eq 'Enum' -and $S.Options) {
 				$IntVal = try { [int]$S.Value } catch { 0 }
@@ -51,7 +55,7 @@ function Update-SettingsView
 			}
 			$Li = New-Object System.Windows.Forms.ListViewItem($S.FriendlyName)
 			$Li.SubItems.Add($DisplayVal)    | Out-Null
-			$Li.SubItems.Add($S.Description) | Out-Null
+			$Li.SubItems.Add($(if ($S.PSObject.Properties['ReadOnly'] -and $S.ReadOnly) { '(read-only) ' + $S.Description } else { $S.Description })) | Out-Null
 			$Li.Tag = $S
 			$LvSettings.Items.Add($Li) | Out-Null
 		}
@@ -94,6 +98,7 @@ function Show-SettingEditDialog ([PSCustomObject]$Setting)
 
 	$LblDesc          = New-Object System.Windows.Forms.Label
 	$LblDesc.Text     = $Setting.Description
+	$LblDesc.UseMnemonic = $false
 	$LblDesc.Location = New-Object System.Drawing.Point(10, 10)
 	$LblDesc.Size     = New-Object System.Drawing.Size(390, 36)
 	$LblDesc.ForeColor = [System.Drawing.Color]::DimGray
@@ -160,6 +165,7 @@ function Show-SettingEditDialog ([PSCustomObject]$Setting)
 			# wrote it - for that setting "Disabled". Select nothing, say so, and treat OK with no choice as no change.
 			$LblNote           = New-Object System.Windows.Forms.Label
 			$LblNote.Text      = "Current value is $($Setting.Value), which is not one of these choices. Nothing changes unless you pick one."
+			$LblNote.UseMnemonic = $false
 			$LblNote.Location  = New-Object System.Drawing.Point(10, 85)
 			$LblNote.Size      = New-Object System.Drawing.Size(390, 36)
 			$LblNote.ForeColor = [System.Drawing.Color]::DarkRed
@@ -228,6 +234,8 @@ $LvSettings.Add_DoubleClick({
 		$Li = $LvSettings.FocusedItem
 		if (-not $Li) { return }
 		$Setting = $Li.Tag
+		if ($Setting.PSObject.Properties['ReadOnly'] -and $Setting.ReadOnly) { $StatusLabel.Text = "$($Setting.FriendlyName) cannot be changed here. $($Setting.Note)"; return }
+		if ($Setting.PSObject.Properties['Available'] -and -not $Setting.Available) { $StatusLabel.Text = "$($Setting.FriendlyName) is not available: Defender does not return it on this PC, so it cannot be changed or confirmed here."; return }
 		$NewVal  = Show-SettingEditDialog $Setting
 		if ($null -ne $NewVal)
 		{
@@ -255,6 +263,8 @@ $LvSettings.Add_DoubleClick({
 				{ $StatusLabel.Text = "NOT applied: $($Setting.FriendlyName). $TamperText" }
 				elseif ($ReqError)
 				{ $StatusLabel.Text = "Error: $ReqError" }
+				elseif ($Now -and $Now.PSObject.Properties['Available'] -and -not $Now.Available)
+				{ $StatusLabel.Text = "NOT confirmed: Defender does not return $($Setting.FriendlyName), so the result is uncertain. The list shows what Defender reports now." }
 				elseif ($Now -and -not (Test-CDSettingMatch $Now.Value $NewVal))
 				{ $StatusLabel.Text = "NOT applied: $($Setting.FriendlyName) is still $($Now.Value) (wanted $ValStr). Tamper Protection or a policy may be blocking the change." }
 				else

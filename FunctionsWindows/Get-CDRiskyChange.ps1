@@ -48,9 +48,17 @@ Function Get-CDRiskyChange
 			@{ N = 'DisableScriptScanning';     T = 'script scanning' }
 			@{ N = 'DisableBlockAtFirstSeen';   T = 'block at first seen' }
 			@{ N = 'DisableTamperProtection';   T = 'Tamper Protection' }
-			@{ N = 'MAPSReporting';              T = 'cloud-delivered protection (MAPS)';              Rank = @{ 0 = 0; 1 = 1; 2 = 2 }; Weak = @(0) }
+			@{ N = 'DisableArchiveScanning';                    T = 'archive scanning' }
+			@{ N = 'DisableEmailScanning';                      T = 'email scanning' }
+			@{ N = 'DisableRemovableDriveScanning';             T = 'removable drive scanning' }
+			@{ N = 'DisableScanningNetworkFiles';               T = 'network file scanning' }
+			@{ N = 'DisableScanningMappedNetworkDrivesForFullScan'; T = 'mapped network drive scanning in full scans' }
+			@{ N = 'MAPSReporting';              T = 'cloud-delivered protection (MAPS)';              Rank = @{ 0 = 0; 1 = 1; 2 = 2 }; Weak = @(0, 1) }
+			@{ N = 'CloudBlockLevel';           T = 'cloud block level';                              Rank = @{ 0 = 0; 1 = 1; 2 = 2; 4 = 3; 6 = 4 }; Weak = @(0, 1, 2, 4) }
+			@{ N = 'SubmitSamplesConsent';      T = 'automatic sample submission';                    Rank = @{ 2 = 0; 0 = 1; 1 = 2; 3 = 2 }; Weak = @(2, 0) }
 			@{ N = 'PUAProtection';              T = 'potentially unwanted application protection';    Rank = @{ 0 = 0; 2 = 1; 1 = 2 }; Weak = @(0, 2) }
-			@{ N = 'EnableControlledFolderAccess'; T = 'Controlled Folder Access';                     Rank = @{ 0 = 0; 2 = 1; 4 = 1; 1 = 2; 3 = 2 }; Weak = @(0, 2, 4) }
+			# 3 and 4 cover changes to disk sectors only, not the files in the protected folders.
+			@{ N = 'EnableControlledFolderAccess'; T = 'Controlled Folder Access';                     Rank = @{ 0 = 0; 4 = 1; 2 = 2; 3 = 3; 1 = 4 }; Weak = @(0, 2, 3, 4) }
 			@{ N = 'EnableNetworkProtection';    T = 'Network Protection';                            Rank = @{ 0 = 0; 2 = 1; 1 = 2 }; Weak = @(0, 2) }
 		)
 

@@ -213,15 +213,22 @@ function Edit-ExclEntry ([string]$Cat)
 	$OldVal = $Li.Text
 	$NewVal = Show-ExclDialog $Cat 'Edit' $OldVal
 	if (-not $NewVal -or $NewVal -eq $OldVal) { return }
+	# A change that only adds a dot or a final backslash is the same entry to Defender: nothing needs changing.
+	if ($Cat -in 'Path', 'ASR', 'Proc' -and (Get-CDEntryKey $NewVal) -eq (Get-CDEntryKey $OldVal)) { $StatusLabel.Text = "Nothing to change: '$NewVal' is the same entry as '$OldVal' (only a trailing dot or backslash differs)."; return }
 	if (-not (Confirm-ExclValue $Cat $NewVal)) { return }
 	try
 	{
 		$SRP = Get-CDSRP
 		# Add the new entry FIRST: if it fails the original is untouched.
 		$Req = Get-ExclRequest $Cat $NewVal 'Add' -AllowBroad; $SRP.DataObject = Invoke-CDRequest -SRP $SRP @Req
-		if ($SRP.DataObject.Error) { $StatusLabel.Text = "Error adding the new entry (old entry left as it was): $($SRP.DataObject.Error)"; return }
+		if ($SRP.DataObject.Error)
+		{
+			$TsBtnExclRefresh.PerformClick()   # show what Defender holds now; the message below must not be overwritten
+			$StatusLabel.Text = "Edit stopped at the first step (add the new entry; the old entry was not touched). " + (Format-CDRequestFailure -Message $SRP.DataObject.Error -What 'edit, add new entry')
+			return
+		}
 		$Req = Get-ExclRequest $Cat $OldVal 'Remove'; $SRP.DataObject = Invoke-CDRequest -SRP $SRP @Req
-		$Partial = if ($SRP.DataObject.Error) { "New entry added, but the old one could not be removed: $($SRP.DataObject.Error)" } else { $null }
+		$Partial = if ($SRP.DataObject.Error) { "Half-finished edit: the new entry was added, but removing the old one failed, so BOTH may now be listed. " + (Format-CDRequestFailure -Message $SRP.DataObject.Error -What 'edit, remove old entry') } else { $null }
 		$TsBtnExclRefresh.PerformClick()   # refresh first: it sets "loaded", which must not overwrite the error
 		if ($Partial) { $StatusLabel.Text = $Partial }
 	}
@@ -236,15 +243,14 @@ $TsBtnExclRemove.Add_Click({
 		if ($Selected.Count -eq 0) { $StatusLabel.Text = 'No items selected.'; return }
 		try
 		{
-			$SRP = Get-CDSRP; $Ok = 0; $ErrCount = 0
+			$SRP = Get-CDSRP; $Ok = 0; $Failures = @()
 			foreach ($Li in $Selected)
 			{
 				$Req = Get-ExclRequest $Cat $Li.Text 'Remove'; $SRP.DataObject = Invoke-CDRequest -SRP $SRP @Req
-				if ($SRP.DataObject.Error) { $ErrCount++; $StatusLabel.Text = "Error: $($SRP.DataObject.Error)" }
-				else { $Ok++ }
+				if ($SRP.DataObject.Error) { $Failures += "'$($Li.Text)': $($SRP.DataObject.Error)" } else { $Ok++ }
 			}
 			if ($Ok -gt 0) { $TsBtnExclRefresh.PerformClick() }
-			if ($ErrCount -gt 0) { $StatusLabel.Text = "Removed $Ok, $ErrCount error(s)." }
+			if ($Failures.Count -gt 0) { $StatusLabel.Text = Get-CDRemoveSummary -Removed $Ok -Failure $Failures }
 		}
 		catch { $StatusLabel.Text = 'Error: ' + $_.Exception.Message }
 	})

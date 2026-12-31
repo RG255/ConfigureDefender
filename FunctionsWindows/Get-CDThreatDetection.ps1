@@ -55,11 +55,9 @@ Function Get-CDThreatDetection
 		}
 
 		$SourceMap = @{
-			0  = 'Unknown';       1  = 'User';             2  = 'System'
-			3  = 'RealTime';      4  = 'IOAV';             5  = 'NIS'
-			6  = 'BHO';           7  = 'IEProtect';        8  = 'EarlyLoad'
-			9  = 'ScriptedClassic'; 10 = 'ELAM';           11 = 'ScriptedAdvanced'
-			12 = 'DLP';           13 = 'Network';          14 = 'AsyncScan'
+			# Microsoft's MSFT_MpThreatDetection DetectionSourceTypeID list; a value not listed there is shown as Unknown (n).
+			0 = 'Unknown';  1 = 'User';  2 = 'System';  3 = 'RealTime';  4 = 'IOAV';  5 = 'NIS'
+			7 = 'ELAM';  8 = 'LocalAttestation';  9 = 'RemoteAttestation'
 		}
 
 		$StatusMap = @{
@@ -67,7 +65,7 @@ Function Get-CDThreatDetection
 			3   = 'Quarantined';      4   = 'Removed';            5   = 'Allowed'
 			6   = 'Blocked';          8   = 'BlockedPreExecution'; 102 = 'QuarantineFailed'
 			103 = 'RemoveFailed';     104 = 'AllowFailed';        105 = 'Abandoned'
-			106 = 'NoActionNeeded';   107 = 'NotSupported'
+			106 = 'NoActionNeeded';   107 = 'BlockedFailed'
 		}
 
 		$ActionMap = @{
@@ -81,8 +79,9 @@ Function Get-CDThreatDetection
 
 		# Build lookup from Get-MpThreat - name, severity, category per ThreatID
 		$ThreatInfo = @{}
+		$ThreatsFailed = ''
 		try { $Threats = @(Get-MpThreat -ErrorAction Stop) }
-		catch { $Threats = @(); Write-Warning ('Threat names could not be read, so detections show their ID only: ' + $_.Exception.Message); Write-MyCatchAudit -Source 'Get-CDThreatDetection: reading threat names' -ErrorRecord $_ }
+		catch { $Threats = @(); $ThreatsFailed = $_.Exception.Message; Write-Warning ('Threat details could not be read, so detections show their ID only and it is not known which are active: ' + $ThreatsFailed); Write-MyCatchAudit -Source 'Get-CDThreatDetection: reading threat names' -ErrorRecord $_ }
 		$Threats | ForEach-Object {
 			# [Int64], not [int]: Defender threat IDs are unsigned 32-bit and routinely exceed [int]::MaxValue
 			# (e.g. 2147725502), so an [int] cast threw and lost the whole detection list.
@@ -108,7 +107,7 @@ Function Get-CDThreatDetection
 				ThreatName    = if ($Info) { $Info.ThreatName } else { "Unknown (ID $TID)" }
 				Severity      = if ($Info -and $SeverityMap.ContainsKey([int]$Info.SeverityID))  { $SeverityMap[[int]$Info.SeverityID]  } else { 'Unknown' }
 				Category      = if ($Info -and $CategoryMap.ContainsKey([int]$Info.CategoryID))  { $CategoryMap[[int]$Info.CategoryID]  } else { 'Unknown' }
-				IsActive      = if ($Info) { [bool]$Info.IsActive } else { $false }
+				IsActive      = if ($Info) { [bool]$Info.IsActive } else { $null }   # $null = not known
 				Status        = if ($StatusMap.ContainsKey($Sid))   { $StatusMap[$Sid]   } else { "Unknown ($Sid)" }
 				Action        = if ($ActionMap.ContainsKey($AId))   { $ActionMap[$AId]   } else { "Unknown ($AId)" }
 				ActionSuccess = $_.ActionSuccess
@@ -125,7 +124,12 @@ Function Get-CDThreatDetection
 
 		switch ($Filter)
 		{
-			'Active'     { $Detections = $Detections | Where-Object { $_.IsActive } }
+			# An unknown state stays visible: hiding it would say that nothing is active.
+			'Active'
+			{
+				if ($ThreatsFailed) { throw "Which threats are active could not be read: $ThreatsFailed" }
+				$Detections = $Detections | Where-Object { $_.IsActive -ne $false }
+			}
 			'Remediated' { $Detections = $Detections | Where-Object { $_.Status -in 'Cleaned', 'Quarantined', 'Removed' } }
 			'Failed'     { $Detections = $Detections | Where-Object { $_.Status -match 'Failed' } }
 		}

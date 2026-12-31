@@ -25,7 +25,7 @@ Function Get-CDEvent
 		are hundreds and they are not app blocks.
 
 		.PARAMETER Filter
-		Which event types to return: All (default), ASR, CFA, SAC (blocks), or SAC-Allow.
+		Which event types to return: All (default), ASR, CFA, SAC (blocks and audit events), or SAC-Allow.
 		SAC-Allow reads Smart App Control ALLOW decisions (event 3090/3091) from the CodeIntegrity
 		Verbose channel, which is empty unless that channel was enabled during the load (see
 		Set-CDCIVerbose / the Events tab "Log Allows" toggle).
@@ -292,7 +292,7 @@ public static extern uint QueryDosDevice(string lpDeviceName, System.Text.String
 
 				$Obj = [PSCustomObject][Ordered]@{
 					EventID     = [string]$Pri.Id
-					EventType   = 'Smart App Control (blocked)'
+					EventType   = if ($Mode -eq 'Audit') { 'Smart App Control (audit)' } else { 'Smart App Control (blocked)' }
 					TimeCreated = $Pri.TimeCreated
 					ID          = $act
 					RuleInfo    = if ($Reason) { '{0} - {1}' -f $Mode, $Reason } else { $Mode }

@@ -4,7 +4,7 @@ A PowerShell module for managing Microsoft Defender configuration on Windows 10/
 
 ## Features
 
-- View and toggle all 17 Attack Surface Reduction (ASR) rules
+- View and toggle all 19 Attack Surface Reduction (ASR) rules
 - Manage ASR, path, process, extension, and IP exclusions
 - Manage Controlled Folder Access protected folders and allowed applications
 - Configure Network Protection, cloud protection, and scanning settings
@@ -20,21 +20,78 @@ A PowerShell module for managing Microsoft Defender configuration on Windows 10/
 ## Requirements
 
 - Windows 10 / Windows 11
-- Windows PowerShell 5.1
+- Windows PowerShell 5.1 or PowerShell 7+
+- Tested on Windows 11 with Windows PowerShell 5.1, PowerShell 7.6.11 and PowerShell 7.7.1 (release 0.6.7)
 - [NamedPipe module v0.22](https://github.com/RG255/NamedPipe) (ConfigureDefender 0.6 is pinned to exactly this version)
 
 ## Installation
 
-1. Install the NamedPipe module (required dependency).
-2. Copy the `ConfigureDefender\0.6` folder to the all-users module folder, which only administrators can write to (NamedPipe refuses to start the elevated session from a folder that ordinary users can write to, such as Documents):
-   ```
-   C:\Program Files\WindowsPowerShell\Modules\ConfigureDefender\0.6\
-   ```
-3. Import and launch:
-   ```powershell
-   Import-Module ConfigureDefender
-   Start-ConfigureDefenderGUI
-   ```
+First install [NamedPipe 0.22](https://github.com/RG255/NamedPipe#installation), in the same folder or folders: ConfigureDefender does not load without it.
+
+Open PowerShell with **Run as administrator** and paste this. It installs the module for PowerShell 7 and Windows PowerShell 5.1; for
+PowerShell 7 only, leave the second folder out of the `foreach` line.
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $name = 'ConfigureDefender'; $release = '0.6.7'; $version = '0.6'
+    $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        Write-Warning 'Nothing was installed. Open PowerShell with "Run as administrator" and paste this again.'
+        return
+    }
+    foreach ($root in 'C:\Program Files\PowerShell\Modules', 'C:\Program Files\WindowsPowerShell\Modules') {
+        $dest = "$root\$name\$version"; $new = "$root\$name-new"; $old = "$root\$name-old"
+        if ((Test-Path "$dest\$name.psd1") -and (Select-String "$dest\$name.psd1" -Pattern "^\s*Release\s*=\s*'$release'" -Quiet)) {
+            "$dest already has release $release"; continue
+        }
+        foreach ($left in $new, $old) { if (Test-Path $left) { Remove-Item $left -Recurse -Force } }
+        New-Item -ItemType Directory -Force $new, "$root\$name" | Out-Null
+        Invoke-WebRequest "https://github.com/RG255/$name/archive/refs/tags/v$release.zip" -OutFile "$new\$name.zip" -UseBasicParsing
+        Expand-Archive "$new\$name.zip" $new
+        if (-not (Test-Path "$new\$name-$release\$name.psd1")) { throw "The download does not contain $name $release. Nothing was changed." }
+        if (Test-Path $dest) { Move-Item $dest $old }
+        Move-Item "$new\$name-$release" $dest
+        foreach ($left in $new, $old) { if (Test-Path $left) { Remove-Item $left -Recurse -Force } }
+        "$dest now has release $release"
+    }
+}
+```
+
+Then import and start it, from an ordinary window:
+
+```powershell
+Import-Module ConfigureDefender
+Start-ConfigureDefenderGUI
+```
+
+**Which release is installed:** the folder is named after the module version (0.6), so ask for the release:
+
+```powershell
+Get-Module ConfigureDefender -ListAvailable | Select-Object Name, Version, @{ n = 'Release'; e = { $_.PrivateData.Release } }, ModuleBase
+```
+
+**Updating:** run the same command with the new release number. Release 0.6.8 replaces 0.6.7 in the `0.6` folder, so any changes you made to
+files in that folder are lost. Open a new PowerShell window afterwards. A new main version, such as 0.7, is installed beside 0.6 and does not
+replace it.
+
+**Windows PowerShell 5.1** on a new PC blocks scripts ("running scripts is disabled on this system"). Run this once, as the user who will use the
+module and not as administrator:
+
+```powershell
+Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+```
+
+### Why install it this way?
+
+This module can run commands as administrator after you approve a UAC prompt. If its files were in a folder that ordinary programs can change, such as Documents or Downloads, a malicious program could alter them, and you would then be giving it administrator rights without knowing.
+
+- **Program Files:** only administrators can change files there, so what you approve is what you installed. The elevated session refuses to start from a folder that a standard user can change.
+- **Unpacked in place:** files unpacked in Downloads and then moved can keep permissions that let your own account change them.
+- **Administrator rights once:** you need them to install or update. After that, use an ordinary PowerShell window, and UAC asks when it's needed.
+- **A fixed list of allowed actions:** the elevated session runs only the functions named in `RequestPolicy.psd1` and refuses everything else, even after you approve UAC. That file is in the module folder, which is another reason why only administrators should be able to change it.
+
+This protects the files after installation. It doesn't prove the download is trustworthy, so only install from this repository, and read the code first if you want to be sure.
 
 ## Usage
 
@@ -74,6 +131,7 @@ Elevated actions are sent to the elevated server as function calls (a function n
 ## Documentation
 
 See [Docs/USERGUIDE.md](Docs/USERGUIDE.md) for the full function reference, architecture notes, GUI integration details, and troubleshooting guide.
+To run the tests you need Pester 5: see [Running the Tests](Docs/USERGUIDE.md#running-the-tests).
 
 ## License
 

@@ -4,6 +4,45 @@ All notable changes to this project will be documented in this file.
 
 ## [0.6] - 2026-11-11
 
+### Release 0.6.7 (2026-12-30)
+
+- The manifest names the GitHub release (`PrivateData.Release`), because the folder keeps the module version.
+- User guide: says what to install to run the tests: Pester 5, because the Pester 3.4.0 that comes with Windows cannot run them.
+- README: one command installs or updates the module from the release zip, for PowerShell 7 and Windows PowerShell 5.1, and the reasons for installing it this way. `Tests\ReadmeInstall.Tests.ps1` runs that command on scratch folders. The requirements name PowerShell 7, and the versions it was tested on.
+
+### Amended 2026-12-26 (found by the live check)
+
+- The event for a rule selection that includes the Windows Server-only rule says "skipped" only when Defender really left that rule out. Windows 11 stores it, although it has no effect there.
+- The Safe Mode rule says in its description that Safe Mode stays available from the Windows recovery screen. The rule stops commands such as `bcdedit` from starting it.
+- `Start-ConfigureDefenderGUI` runs the window in its own process. Run in the console, its toolbars left Windows event listeners behind after it closed. A later command that showed a UAC prompt then stopped behind an error box, "Cannot access a disposed object ... SafeWaitHandle". The prompt still comes back when the window is closed.
+
+### Amended 2026-12-25 (second review, findings 309-316)
+
+- **309** Setting a threat action to `UserDefined` is checked as a possible lowering and asks first.
+- **310** Select All on the ASR tab reports success when the rules were set.
+- **311** The "Active" threat history says that threat details could not be read instead of showing none.
+- **312** Folder protection mode 3 (disk changes only) counts as weaker than Enabled.
+- **313** `Trace-SmartAppControl` sees that the event log still holds an earlier capture.
+- **314** Removing several entries shows the reason when one of them fails.
+- **315** Half-finished edits are shown in red.
+- **316** The warning about a leftover auto-off task is shown.
+- IP address exclusions work with PowerShell 7 on Windows 10. The Defender module shipped with Windows 10 does not know them; the copy that Microsoft keeps up to date (`ConfigDefender`) is loaded now when it is there.
+- Tests: one test wrote real "NOT CONFIRMED: DisableRealtimeMonitoring" events (id 4001) to the event log. Defender itself was not changed. It no longer does.
+
+### Amended 2026-12-23 (v0.6.6, review findings 27-35)
+
+- **27** `Set-CDASRRule`: a failed read of the current rules audits and throws "Not changed: the current ASR rules could not be read." before any write; an unknown stored action number counts as "ask".
+- **28** The confirmation box lists EVERY change (count in the first line) in a read-only word-wrapped scrolling text box; the question and advice sit outside it; No is default, Enter, Esc and timeout. Built by `New-CDConfirmForm`. Long exclusion paths use it too.
+- **29** One event is always written once Defender accepted a command: `Write-CDUnconfirmedEvent` writes the same ID with "NOT CONFIRMED:" when the read-back fails (`Set-CDThreatAction` names the confirmed and unconfirmed levels). The GUI says "nothing was changed" only for refusals; other errors say the result is uncertain; edits describe a half-finished add/remove.
+- **30** `Test-CDEntryMissing` uses `[IO.File]::GetAttributes`; only FileNotFound/DirectoryNotFound is "missing"; access denied is not missing and is not audited.
+- **31** Threat status 107 is BlockedFailed (Failed filter and red colour); detection sources 6 and 10-14 show "Unknown (n)", 7 ELAM, 8 LocalAttestation, 9 RemoteAttestation. Status 8 and 106 labels are unverified.
+- **32** `Get-CDRiskyChange` also asks for the five scanning switches, CloudBlockLevel, SubmitSamplesConsent and MAPSReporting 2 to 1 (only a real step down; unknown current asks). User guide list completed.
+- **33** Settings: Tamper Protection and HideExclusionsFromLocalUsers read-only; unreturned settings show "Not available"; absent property is never confirmed; `Test-CDSettingMatch` is False on a comparison failure.
+- **34** SAC capture across a restart: whole Verbose log read for the pre-start check and Save; blocks are taken from the earlier of last boot and the oldest allow.
+- **35** `Trace-SmartAppControl` checks the channel first (ON: untouched and left ON; OFF with events: asks, `-ClearExisting` for unattended; unreadable: stops).
+- **PowerShell 7 loads Microsoft's Defender module directly.** `Import-CDDefenderModule` (internal, run once when ConfigureDefender loads, so the GUI, its runspaces and the elevated server all get it) imports `System32\WindowsPowerShell\v1.0\Modules\Defender\Defender.psd1` with `-SkipEditionCheck` instead of the compatibility layer; a layer-loaded proxy is replaced, a direct load is kept, an unrelated module called Defender is left alone, and a failed load falls back to the layer with one catch-audit line and no error. Windows PowerShell 5.1 is unchanged. The request policy is not touched (the helper is not exported). Read-back and status code only cast values to numbers (byte and uint32 from the direct module are fine); nothing depends on deserialized objects or layer error text. Writing through the direct module is not yet live-tested.
+- Smaller: `Set-CDThreatAction -Action Default` uses `Remove-MpPreference -<Level>ThreatDefaultAction` with read-back; short 8.3 names are judged by their long form (`Get-CDLongPath`, unresolvable = broad); ASR table has 19 rules (Safe Mode rule, server-only Webshell rule, ignored by AddAll read-back on a client); an edit that only adds a dot or final backslash says nothing needs changing; Get-CDEvent says "(audit)" or "(blocked)"; turning SAC logging off checks the watchdog task is gone.
+
 ### Amended 2026-12-23 (v0.6.6, external review of v0.6.5)
 
 - **Integer values no longer skip the confirmation.** `Get-CDRiskyChange` reads the value the way Defender will (a number or numeric string is True when it is not zero; 1, 5, `[long]1`, `'1'` and `'True'` ask, 0 and `$false` do not) and fails closed when the value cannot be read.

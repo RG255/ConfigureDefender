@@ -47,8 +47,9 @@ Function Set-CDThreatAction
 		$Want   = [int](Get-CDThreatActionValue)[$Action]
 		# Allow and NoAction let a detected threat stay: that LOWERS protection, so every level that would be lowered is listed in ONE
 		# confirmation before anything is written (default No; No changes none of the levels). A level already at that value asks nothing.
-		# Every other action keeps or raises protection.
-		if ($Action -in 'Allow', 'NoAction')
+		# Default clears the setting (Remove-MpPreference) and Defender's own default is not known here, so it asks like a lowering change unless the level is already at its default.
+		# UserDefined leaves the decision to the user instead of dealing with the threat. Every other action keeps or raises protection.
+		if ($Action -in 'Allow', 'NoAction', 'Default', 'UserDefined')
 		{
 			$Pref = $null
 			try { $Pref = Get-MpPreference -ErrorAction Stop }
@@ -60,23 +61,48 @@ Function Set-CDThreatAction
 				$Old = $null
 				if ($Pref -and $Pref.PSObject.Properties[$P]) { $Old = [int]$Pref.$P }
 				if ($Old -eq $Want) { continue }
+				if ($Action -eq 'UserDefined' -and $Old -in 6, 9) { continue }   # from Allow or NoAction this raises protection
 				$OldText = if ($null -ne $Old) { (Get-CDThreatActionValue).GetEnumerator() | Where-Object { [int]$_.Value -eq $Old } | Select-Object -First 1 -ExpandProperty Key } else { '(unknown)' }
-				$Lines.Add(('{0}-severity threat action ({1}): {2} -> {3}, a detected threat is left in place' -f $Lv, $P, $(if ($OldText) { $OldText } else { $Old }), $Action))
+				$Effect = if ($Action -eq 'UserDefined') { 'a detected threat waits for a decision by the user' } else { 'a detected threat is left in place' }
+				$Lines.Add(('{0}-severity threat action ({1}): {2} -> {3}, {4}' -f $Lv, $P, $(if ($OldText) { $OldText } else { $Old }), $Action, $Effect))
 			}
 			if (-not (Confirm-CDLowering -Lines $Lines.ToArray() -Title 'ConfigureDefender - lower protection'))
 			{ throw "Not set: the $($Levels -join ', ')-severity threat action was not changed to $Action because the confirmation in the elevated session was declined or timed out." }
 		}
 		$Params = @{}
-		foreach ($Lv in $Levels) { $Params[$PropertyMap[$Lv]] = $Action }
-		Set-MpPreference @Params -ErrorAction Stop
+		foreach ($Lv in $Levels) { $Params[$PropertyMap[$Lv]] = $(if ($Action -eq 'Default') { $true } else { $Action }) }
+		# Defender has no "Default" value to set: the level is cleared with Remove-MpPreference (its switch parameter), then read back as 0.
+		if ($Action -eq 'Default') { Remove-MpPreference @Params -ErrorAction Stop }
+		else { Set-MpPreference @Params -ErrorAction Stop }
+		# Every level is read back; a level that cannot be confirmed does not stop the others being checked, so the event and the
+		# message can say which levels were confirmed and which were not.
+		$Confirmed = New-Object System.Collections.Generic.List[string]
+		$Unconfirmed = New-Object System.Collections.Generic.List[string]
+		$FirstFailure = $null
 		foreach ($Lv in $Levels)
 		{
 			$Prop = $PropertyMap[$Lv]
-			Confirm-CDChange -Description "$Lv-severity default action set to $Action" -Check { [int](Get-MpPreference -ErrorAction Stop).$Prop -eq $Want }
+			try
+			{
+				Confirm-CDChange -Description "$Lv-severity default action set to $Action" -Check { [int](Get-MpPreference -ErrorAction Stop).$Prop -eq $Want }
+				$Confirmed.Add($Lv)
+			}
+			catch
+			{
+				if ($_.Exception.Message -notlike 'Not confirmed:*') { throw }
+				$Unconfirmed.Add($Lv)
+				if (-not $FirstFailure) { $FirstFailure = $_.Exception.Message }
+			}
+		}
+		if ($Unconfirmed.Count -gt 0)
+		{
+			$Summary = ('Confirmed: {0}. NOT confirmed: {1}.' -f $(if ($Confirmed.Count) { $Confirmed -join ', ' } else { 'none' }), ($Unconfirmed -join ', '))
+			throw ($FirstFailure + ' ' + $Summary)
 		}
 	}
 	catch
 	{
+		[void](Write-CDUnconfirmedEvent -EventId 4008 -Subject ("{0}-severity threat default action set to {1}" -f ($Levels -join ', '), $Action) -ErrorMessage $_.Exception.Message -Detail $(if ($Unconfirmed -and $Unconfirmed.Count) { 'Confirmed levels: ' + $(if ($Confirmed.Count) { $Confirmed -join ', ' } else { 'none' }) + '. NOT confirmed levels: ' + ($Unconfirmed -join ', ') + '.' } else { '' }))
 		if ($_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDThreatAction: writing threat-action preference' -ErrorRecord $_ }
 		throw
 	}

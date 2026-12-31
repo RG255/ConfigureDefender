@@ -54,6 +54,7 @@ Function Set-CDControlledFolderAccess
 	}
 	catch
 	{
+		[void](Write-CDUnconfirmedEvent -EventId 4004 -Subject ("Controlled Folder Access set to {0}" -f $Mode) -ErrorMessage $_.Exception.Message)
 		if ($_.Exception.Message -notmatch '^Not (added|removed|changed|set|confirmed):') { Write-MyCatchAudit -Source 'Set-CDControlledFolderAccess: writing Controlled Folder Access state' -ErrorRecord $_ }
 		throw
 	}

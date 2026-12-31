@@ -50,8 +50,8 @@
 Remove-Module ConfigureDefender -Force -ErrorAction SilentlyContinue
 # Import the module that lives NEXT TO this script (this file is in <module>\Scripts), so it always matches the version it ships with;
 # a hardcoded -RequiredVersion had to be bumped by hand on every branch and silently loaded an older copy if it was missed.
-# -Global: when Start-ConfigureDefenderGUI runs this script, the module it belongs to has just been removed; a local import would
-# vanish with this script's scope and leave the console with no working ConfigureDefender after the window closes.
+# -Global: when this script is run directly in a console, a local import would vanish with this script's scope and leave the
+# console with no working ConfigureDefender after the window closes.
 Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'ConfigureDefender.psd1') -Force -Global -ErrorAction Stop
 #endregion
 
@@ -326,15 +326,6 @@ $Form.Add_FormClosed({
 			$script:LogAllowsTimer = $null
 		}
 		Close-CDPipeSession
-		# Auto-disable catch auditing (2026-08-20) - only when THIS launch turned it on via
-		# Start-ConfigureDefenderGUI -EnableCatchAudit, marked by this flag, so a separate manual
-		# Enable-MyCatchAudit call made before launching (a deliberate longer diagnostic session
-		# spanning multiple GUI launches) is left untouched.
-		If ($env:CDCatchAuditAutoDisable -eq '1')
-		{
-			$null = Disable-MyCatchAudit
-			$env:CDCatchAuditAutoDisable = $null
-		}
 	})
 #endregion
 

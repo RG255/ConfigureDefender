@@ -35,6 +35,9 @@
 	.PARAMETER IncludeAll
 	Do not filter by -Match; return every Code Integrity Verbose event in the window (very noisy).
 
+	.PARAMETER ClearExisting
+	Unattended use: when the channel is off but still holds events (for example a GUI capture), clear them without asking. Without it the script asks first and stops unless you answer Yes.
+
 	.PARAMETER MaxEvents
 	Cap on returned events. Default 300.
 
@@ -64,13 +67,32 @@ param
 	[int]$Seconds = 15,
 	[switch]$Interactive,
 	[switch]$IncludeAll,
-	[int]$MaxEvents = 300
+	[int]$MaxEvents = 300,
+
+	[switch]$ClearExisting
 )
 
 $Channel = 'Microsoft-Windows-CodeIntegrity/Verbose'
 
 if (-not $Match -and $Path) { $Match = [System.IO.Path]::GetFileNameWithoutExtension($Path) }
 
+# never traced: pure parser; standalone script without Write-MyFunctionTrace.
+# Reads "enabled: true|false" from `wevtutil gl` output; $null when the state cannot be read.
+function ConvertFrom-CiChannelInfo ([string[]]$Lines)
+{
+	foreach ($Line in $Lines) { if ($Line -match '^\s*enabled:\s*(true|false)\s*$') { return ($Matches[1] -eq 'true') } }
+	return $null
+}
+# never traced: pure decision; standalone script without Write-MyFunctionTrace.
+# Stop = state unknown; LeaveOn = already on, do not touch it; Ask = off but holds events, ask before enabling (enabling clears them);
+# Enable = off and empty (or -ClearExisting).
+function Get-CiChannelPlan ($Enabled, [bool]$HasEvents, [bool]$ClearExisting)
+{
+	if ($null -eq $Enabled) { return 'Stop' }
+	if ($Enabled) { return 'LeaveOn' }
+	if ($HasEvents -and -not $ClearExisting) { return 'Ask' }
+	return 'Enable'
+}
 # never traced: converter, runs once per event; standalone script without Write-MyFunctionTrace.
 function ConvertTo-CiHash ($EvRecord)
 {
@@ -111,9 +133,40 @@ function Get-CiLevelName ([string]$n)
 	}
 }
 
-Write-Host ("Enabling {0} ..." -f $Channel) -ForegroundColor Cyan
-& wevtutil.exe sl "$Channel" /e:true
-if ($LASTEXITCODE -ne 0) { throw ("Failed to enable channel (wevtutil exit {0}). Run from an elevated prompt." -f $LASTEXITCODE) }
+# Check the channel BEFORE touching it: a GUI capture may be running (or saved in it), and enabling the channel clears its events.
+$Info = @(& wevtutil.exe gl $Channel | ForEach-Object { "$_" })
+$Enabled = if ($LASTEXITCODE -eq 0) { ConvertFrom-CiChannelInfo $Info } else { $null }
+$HasEvents = $false
+if ($Enabled -eq $false)
+{
+	# A Debug log can be read only with -Oldest. Any error other than "no events" counts as "may hold events", so the question is asked.
+	try { $HasEvents = [bool](Get-WinEvent -LogName $Channel -Oldest -MaxEvents 1 -ErrorAction Stop) }
+	# SILENT-OK: the result of the failure is the value itself; true makes the script ask.
+	catch { $HasEvents = $_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*' }
+}
+$Plan = Get-CiChannelPlan $Enabled $HasEvents ([bool]$ClearExisting)
+$OwnChannel = $false
+switch ($Plan)
+{
+	'Stop' { throw ("Cannot read the state of {0} (wevtutil exit {1}), so it was not touched. Run from an elevated prompt." -f $Channel, $LASTEXITCODE) }
+	'LeaveOn'
+	{
+		Write-Warning ('{0} is already ON (for example a capture started in the GUI). It is not touched and is LEFT ON when this script ends.' -f $Channel)
+	}
+	'Ask'
+	{
+		Write-Warning ('{0} is off but still holds events, or it could not be read (an earlier capture). Enabling it CLEARS them.' -f $Channel)
+		$Answer = Read-Host 'Type YES to clear them and continue (anything else stops, nothing is changed)'
+		if ($Answer -cne 'YES') { throw 'Stopped by you: the existing capture was left as it was.' }
+	}
+}
+if ($Plan -in 'Ask', 'Enable')
+{
+	Write-Host ("Enabling {0} ..." -f $Channel) -ForegroundColor Cyan
+	& wevtutil.exe sl "$Channel" /e:true
+	if ($LASTEXITCODE -ne 0) { throw ("Failed to enable channel (wevtutil exit {0}). Run from an elevated prompt." -f $LASTEXITCODE) }
+	$OwnChannel = $true
+}
 
 $Start   = Get-Date
 $Results = New-Object System.Collections.Generic.List[object]
@@ -193,8 +246,12 @@ try
 }
 finally
 {
-	& wevtutil.exe sl "$Channel" /e:false
-	Write-Host ("{0} disabled again." -f $Channel) -ForegroundColor Green
+	if ($OwnChannel)
+	{
+		& wevtutil.exe sl "$Channel" /e:false
+		Write-Host ("{0} disabled again." -f $Channel) -ForegroundColor Green
+	}
+	else { Write-Host ("{0} was already on and has been LEFT ON." -f $Channel) -ForegroundColor Yellow }
 }
 
 Write-Host ("`nCaptured {0} matching event(s) in the window." -f $Results.Count)

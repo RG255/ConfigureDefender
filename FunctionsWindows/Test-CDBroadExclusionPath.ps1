@@ -102,6 +102,13 @@ Function Test-CDBroadExclusionPath
 		if ($Wild -eq 0 -or $Seg.Count -eq 0) { return $true }
 		$Fixed = if ($Wild -gt 0) { $Seg.GetRange(0, $Wild) } else { $Seg }
 		$Dir   = $Lead + ($Fixed -join '\')
+		# A short (8.3) name such as PROGRA~1 hides the real folder: judge the long form too; one that cannot be resolved counts as broad.
+		if ($Fixed | Where-Object { $_ -match '~\d' })
+		{
+			$LongDir = Get-CDLongPath -Path $Dir
+			if (-not $LongDir) { return $true }
+			if ($LongDir -ne $Dir -and (Test-CDBroadExclusionPath -Path $LongDir -Kind Path)) { return $true }
+		}
 
 		if ($Dir -match '^[A-Za-z]:$') { return $true }
 		if ($Dir -match '^Volume\{[0-9A-Fa-f-]+\}$') { return $true }

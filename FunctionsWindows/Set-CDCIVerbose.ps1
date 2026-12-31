@@ -71,6 +71,10 @@ Function Set-CDCIVerbose
 		try { $C = Get-WinEvent -ListLog $Channel -ErrorAction Stop; $C.MaximumSizeInBytes = $DefaultBytes; $C.SaveChanges() } catch { Write-MyCatchAudit -Source 'Set-CDCIVerbose (-Disable): restore default MaximumSizeInBytes' -ErrorRecord $_ }
 		try { $C = Get-WinEvent -ListLog $Channel -ErrorAction Stop; $C.LogMode = [System.Diagnostics.Eventing.Reader.EventLogMode]::Retain; $C.SaveChanges() } catch { If ($_.Exception.Message -notmatch 'The parameter is incorrect') { Write-MyCatchAudit -Source 'Set-CDCIVerbose (-Disable): restore default LogMode' -ErrorRecord $_ } }   # same known refusal (the mode is already Retain); only an unexpected failure is worth recording
 		try { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue } catch { Write-MyCatchAudit -Source 'Set-CDCIVerbose (-Disable): unregister watchdog task' -ErrorRecord $_ }
+		# The unregister is silent, so check the task is really gone; a task left behind would switch the channel off again at the next start.
+		$WatchdogLeft = $false
+		try { $WatchdogLeft = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) } catch { Write-MyCatchAudit -Source 'Set-CDCIVerbose (-Disable): checking the watchdog task is gone' -ErrorRecord $_ }
+		if ($WatchdogLeft) { Write-Warning "The watchdog scheduled task $TaskName could not be removed. Remove it elsewhere (Task Scheduler, as administrator)." }
 	}
 	else
 	{
@@ -129,7 +133,7 @@ Function Set-CDCIVerbose
 			Channel   = $Channel
 			Enabled   = [bool]($Now.IsEnabled)
 			MaxSizeMB = if ($Now) { [math]::Round($Now.MaximumSizeInBytes / 1MB, 0) } else { 0 }
-			Watchdog  = if ($Disable) { 'removed' } elseif ($WatchdogMinutes -gt 0) { "reboot + $WatchdogMinutes min" } else { 'reboot only' }
+			Watchdog  = if ($Disable -and $WatchdogLeft) { 'NOT removed' } elseif ($Disable) { 'removed' } elseif ($WatchdogMinutes -gt 0) { "reboot + $WatchdogMinutes min" } else { 'reboot only' }
 		}
 	}
 	catch

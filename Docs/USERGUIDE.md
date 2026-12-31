@@ -14,7 +14,7 @@ A WinForms GUI front-end (`Scripts\ConfigureDefenderGUI.ps1`) provides a visual 
 Write operations that require elevation are routed through a NamedPipe elevated server process.
 
 **Key features:**
-- Read current ASR rule states (all 17 known rules)
+- Read current ASR rule states (all 19 known rules)
 - Read and modify ASR exclusions
 - Read and modify Controlled Folder Access protected folders and allowed applications
 - Read and modify Network Protection state
@@ -180,7 +180,7 @@ with NamedPipe's own serializer.
 
 ### Get-CDASRRule
 
-Returns all 17 known ASR rules with their current states. No elevation required.
+Returns all 19 known ASR rules with their current states. No elevation required.
 
 ```powershell
 Get-CDASRRule
@@ -262,7 +262,7 @@ required (both logs grant read to interactive users).
 Get-CDEvent                                # all events since last boot
 Get-CDEvent -Filter ASR                    # ASR events only (1121 block / 1122 audit)
 Get-CDEvent -Filter CFA                    # CFA events only (1123/1124/1127/1128)
-Get-CDEvent -Filter SAC                    # Smart App Control events only
+Get-CDEvent -Filter SAC                    # Smart App Control events only (rows say "(audit)" or "(blocked)" by the mode)
 Get-CDEvent -Since (Get-Date).AddDays(-7) # last 7 days
 Get-CDEvent -Like 'powershell'            # filter by process name
 ```
@@ -312,7 +312,7 @@ or `Set-CDCIVerbose` to capture, then read with this filter. Rows come back as E
 fail?". Smart App Control only logs **blocks** to `Microsoft-Windows-CodeIntegrity/Operational`;
 successful **allow** decisions are recorded only in `Microsoft-Windows-CodeIntegrity/Verbose`, which is
 **disabled by default** and very high-volume. This helper enables that channel for a short window,
-captures the decisions, then **always disables it again** (finally block). Run from an **elevated**
+captures the decisions, then disables it again (finally block) - but only when the script itself switched it on. It checks the channel first: if it is already ON it is left untouched and left ON at the end (the script says so); if it is OFF but still holds events it warns and asks you to type YES before clearing them (`-ClearExisting` skips the question for unattended use); if the state cannot be read it stops. Run from an **elevated**
 PowerShell.
 
 ```powershell
@@ -388,7 +388,7 @@ Set-CDASRRule -GUID 'be9ba2d9-...' -Action Blocked
 # Add a rule (same as Change in practice)
 Set-CDASRRule -GUID 'be9ba2d9-...' -Action Audit -Add
 
-# Add all 17 known rules at once
+# Add all 19 known rules at once
 Set-CDASRRule -AddAll -Action Audit
 
 # Remove a specific rule
@@ -406,7 +406,7 @@ Set-CDASRRule -RemoveAll
 |-----|----------------|-------------|
 | Change | GUID, Action | Change an existing rule (default) |
 | Add | GUID, Action, -Add | Add a rule |
-| AddAll | Action, -AddAll | Add all 17 rules with the same action |
+| AddAll | Action, -AddAll | Add all 19 rules with the same action (the Windows Server-only Webshell rule has no effect on Windows 10/11; Defender may store it or leave it out, and neither counts as a failure) |
 | Remove | -RemoveGUID | Remove one rule by GUID |
 | RemoveAll | -RemoveAll | Remove all currently configured rules |
 
@@ -493,6 +493,7 @@ afterwards (`Get-CDEvent -Filter SAC-Allow`) needs no elevation.
 Set-CDCIVerbose                       # enable (widen to 128 MB, register the watchdog)
 Set-CDCIVerbose -WatchdogMinutes 15   # enable + auto-disable after 15 minutes
 Set-CDCIVerbose -Disable              # disable + restore defaults + remove watchdog
+(Turning it off checks that the watchdog scheduled task is really gone; if not, the result says `Watchdog = NOT removed`, a warning is written and the GUI status line says so.)
 ```
 
 Uses the in-process `EventLogConfiguration` API (not `wevtutil`, which deadlocks in the console-less
@@ -508,14 +509,14 @@ Events tab **Log** toggle calls this; you rarely need it directly.
 
 ## Data Structures
 
-### ASRRules (17 entries)
+### ASRRules (19 entries)
 
 Ordered hashtable mapping GUID -> description. Used internally by `Get-CDASRRule` and
 `Set-CDASRRule -AddAll`. All GUIDs are lowercase.
 
 ```powershell
 # Access from within the module scope:
-$script:ASRRules    # ordered hashtable, 17 entries
+$script:ASRRules    # ordered hashtable, 19 entries
 ```
 
 ### ASROptions (bidirectional)
@@ -610,16 +611,21 @@ Two safeguards sit in the elevated server, so they also apply to a request that 
 - **Confirmation dialog.** The server shows a topmost Yes / No dialog (default **No**; no answer within 60 seconds counts as No; if the dialog cannot be made visible the answer is No at once) before it (a) adds a
   broad exclusion with `-AllowBroad`, or (b) makes a change that LOWERS protection. It asks ONCE per request, listing every lowering change (what, old -> new, rule name and GUID or path); on No (or timeout) NOTHING in the
   request is applied (the box is shown before the first write, so there is no partial change). What counts as lowering:
-  - a Disable* switch set to True (real-time protection, behavior monitoring, IOAV, script scanning, block at first seen, Tamper Protection), given as `$true`, `1`, `5`, `'1'` or `'True'` (any non-zero number is True);
-  - MAPS, PUA protection, Controlled Folder Access or Network Protection set to Disabled or to Audit when it was stronger (Enabled to Audit asks, Disabled to Audit does not);
-  - a threat default action set to Allow or NoAction, at any severity;
+  - a Disable* switch set to True (real-time protection, behavior monitoring, IOAV, script scanning, block at first seen, archive scanning (DisableArchiveScanning), email scanning (DisableEmailScanning), removable-drive scanning (DisableRemovableDriveScanning), network-file scanning (DisableScanningNetworkFiles), mapped-network-drive scanning for full scans (DisableScanningMappedNetworkDrivesForFullScan)), given as `$true`, `1`, `5`, `'1'` or `'True'` (any non-zero number is True);
+  - PUA protection, Controlled Folder Access or Network Protection set to Disabled or to Audit when it was stronger (Enabled to Audit asks, Disabled to Audit does not); The Controlled Folder Access modes for disk changes only count as weaker than Enabled.
+  - cloud protection: MAPSReporting stepping down (Advanced 2 to Basic 1, or to 0), CloudBlockLevel stepping down (6, 4, 2, 1, 0 in that order of strength), SubmitSamplesConsent moving to NeverSend (2) or AlwaysPrompt (0) from a sending value; only a real step down asks, and a current value that cannot be read asks;
+  - a threat default action set to Allow, NoAction or UserDefined, at any severity;
   - an ASR rule changed to a weaker action (Blocked > Warn > Audit > Disabled), or removed while it was configured, including AddAll and RemoveAll.
+  A request for more than a few changes (say 17 or 19 ASR rules) shows ALL of them in one scrolling box that starts with the count ("This request makes 17 changes that LOWER protection"); the question and its advice stay visible below the scrolling text. The box is topmost, the default and Enter, Esc and a timeout all mean No, the text box takes no initial focus and nothing in it is selected. A long exclusion path uses the same box.
+  An ASR change is refused with "Not changed: the current ASR rules could not be read." when the current rules cannot be read; an action number this module does not know counts as "ask".
   Changes that keep or raise protection never ask (turning something on, Block, Quarantine or Remove, Audit to Block, re-enabling real-time protection, setting a value it already has).
   Three narrow changes do lower protection a little and do NOT ask in the elevated session: an exclusion that is not broad, an application allowed through Controlled Folder Access, and removing a protected folder.
   The GUI still asks its own question first, so you answer twice; the elevated dialog is the authoritative one (it also appears at an elevated
   console). The list is in `FunctionsWindows\Get-CDRiskyChange.ps1` (settings) and the setters themselves (threat actions, ASR rules). Without a desktop session the answer is No.
+  A short (8.3) name such as PROGRA~1 is judged by its long form too; one that cannot be resolved counts as broad.
   A broad-exclusion box shows the path with `..` resolved (and, if it differs, the path as sent), shortened in the middle when it is long.
   The ASR Rules and Threat Actions tabs send the WHOLE selection as one request (`Set-CDASRRule -GUID` and `Set-CDThreatAction -Level` take arrays), so one box lists every lowering change and No changes none of the selected rows. If the request is refused, the status bar says "NOT applied" and gives the reason. The Settings tab changes one setting per request; the Controlled Folders list (add/remove a folder) asks nothing.
+- **Event log after an unconfirmed change.** Once Defender accepted a command, one event is always written. If the read-back fails the event has the same ID with text starting "NOT CONFIRMED:" (the caller still gets the "Not confirmed:" error); Set-CDThreatAction names the levels that were confirmed and those that were not. In the GUI only a refusal ("Not changed:", "Not set:", "Not added:", ...) says "nothing was changed"; "Not confirmed:" or any other error says the result is uncertain and that the list shows what Defender reports now. An edit is two requests (add the new entry, remove the old); a failure after the first says both entries may be listed.
 - **Read-back.** After every change the server re-reads Defender (up to 4 times, 250 ms apart). The event log entry is written and success is
   reported only when the change is visible; otherwise the message starts "Not confirmed:" and names Tamper Protection (when it is on) or Group
   Policy. The GUI then refreshes from Defender and shows what is really set.
@@ -727,14 +733,29 @@ Close-CDPipeSession
 
 ## Running the Tests
 
+The tests need [Pester](https://www.powershellgallery.com/packages/Pester) 5 (tested with 5.7.1). Windows comes with Pester 3.4.0, which cannot run them.
+You don't need Pester to use the module. PSScriptAnalyzer is not needed.
+
+Install it once in each PowerShell you test with (Windows PowerShell 5.1 and PowerShell 7 have separate folders):
+
 ```powershell
-# From the module directory:
-Invoke-Pester -Path .\Tests\ConfigureDefender.Tests.ps1 -Output Detailed
+Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
 ```
+
+`-SkipPublisherCheck` is needed because the Pester that comes with Windows is signed by a different publisher.
+
+Then, in a new window, from the module's version folder:
+
+```powershell
+Import-Module Pester -MinimumVersion 5.0
+Invoke-Pester -Path .\Tests -Output Detailed
+```
+
+NamedPipe must be installed (see Requirements in the README).
 
 Tests do not require elevation and do not modify Defender configuration.
 All Defender cmdlets (`Get-MpPreference`, `Set-MpPreference`, `Add-MpPreference`,
-`Remove-MpPreference`) are mocked, as is the event-log writer. The suite (298 tests at 0.6) runs under Windows PowerShell 5.1 and PowerShell 7 (Pester 5).
+`Remove-MpPreference`) are mocked, as is the event-log writer. The suite runs under Windows PowerShell 5.1 and PowerShell 7.
 It does not touch the persisted catch-audit log (`CatchAudit.jsonl` under the common application data folder), its `Spill` folder or the
 Application event log: the last tests fail if that file's hash, the spill folder's listing or the number of `ConfigureDefender` events changed during the run. Outside the tests, an entry a non-elevated session cannot persist is also saved to a `Spill` folder beside that file and imported by an elevated `Get-MyCatchAuditLog` or a deploy.
 
@@ -1051,7 +1072,7 @@ Import-Module ConfigureDefender
 Start-ConfigureDefenderGUI
 ```
 
-Resolves the GUI entry point from the module's installed location. The GUI provides a tabbed interface for all read and write operations without needing to use the functions directly.
+Resolves the GUI entry point from the module's installed location and runs it in a PowerShell process of its own; the prompt comes back when you close the window. `-EnableCatchAudit` turns catch auditing on until then. The GUI provides a tabbed interface for all read and write operations without needing to use the functions directly.
 
 ### Get-MyCatchAuditLog / Show-MyCatchAuditSummary (catch-audit review)
 
@@ -1091,3 +1112,9 @@ date or ensure Defender events are enabled in the local Group Policy. This bites
 filter especially: SAC blocks only fire when a blocked app is launched, not on every boot, so
 "Since Boot" is frequently empty even when there are many recent blocks. Select **Last 7 Days**
 or **Last 30 Days** in the Since dropdown.
+
+## Settings tab: read-only and unavailable values
+
+Tamper Protection is shown read-only ("On"/"Off", from `Get-MpComputerStatus.IsTamperProtected`, or "Not available") and `HideExclusionsFromLocalUsers` is read-only too; `Set-CDSetting` refuses both ("Not set: ...") and says where to change them (Windows Security for Tamper Protection, Group Policy for the other). Any setting Defender does not return shows "Not available", never False or 0, and in `Set-CDSetting` an absent property never counts as confirmed.
+
+`Set-CDThreatAction -Action Default` has no Defender value of its own: the level is cleared with `Remove-MpPreference -<Level>ThreatDefaultAction` and read back as 0; it asks like a lowering change. The Events tab SAC capture reads the whole Verbose log (including a capture from before a restart) for the pre-start check and for Save.
